@@ -17,7 +17,7 @@ import {
 
 test("the plugin is the one in this repository's marketplace", () => {
   expect(PLUGIN_ID).toBe("agent-lookout@agent-lookout");
-  expect(PLUGIN_MARKETPLACE).toBe("Olanetsoft/agent-lookout");
+  expect(PLUGIN_MARKETPLACE).toBe("aerogeek217/agent-lookout");
 });
 
 test("the commands are Claude Code's own, with fixed arguments and nothing else", () => {
@@ -26,7 +26,7 @@ test("the commands are Claude Code's own, with fixed arguments and nothing else"
     "plugin",
     "marketplace",
     "add",
-    "Olanetsoft/agent-lookout",
+    "aerogeek217/agent-lookout",
   ]);
   expect(PLUGIN_INSTALL_ARGS).toEqual(["plugin", "install", "agent-lookout@agent-lookout"]);
   expect(PLUGIN_UNINSTALL_ARGS).toEqual(["plugin", "uninstall", "agent-lookout@agent-lookout"]);
@@ -34,7 +34,7 @@ test("the commands are Claude Code's own, with fixed arguments and nothing else"
 
 test("each command is shown as a person types it in a terminal", () => {
   expect(commandLine(MARKETPLACE_ADD_ARGS)).toBe(
-    "claude plugin marketplace add Olanetsoft/agent-lookout",
+    "claude plugin marketplace add aerogeek217/agent-lookout",
   );
   expect(commandLine(PLUGIN_INSTALL_ARGS)).toBe(
     "claude plugin install agent-lookout@agent-lookout",

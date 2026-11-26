@@ -177,33 +177,24 @@ export const CLAUDE_CODE_CAPABILITIES: SourceCapabilities = {
 
 /**
  * What a Claude Code session can show on Windows, where Agent Lookout reads the
- * same files and runs the same command, but cannot do three things it does
- * elsewhere:
+ * same files and runs the same command, and shares two differences:
  *
- * - Jump reaches a session in VS Code only, by its link. There is no tmux to
- *   select a pane in, and no Terminal or iTerm2 to bring a tab forward.
- * - Stop needs a process's start time from `ps`, to be sure the process is
- *   still the session's, and a POSIX signal to stop it. Windows has neither,
- *   and Claude Code there records no start time Agent Lookout could compare.
- * - Answer needs the plugin's hook, a POSIX sh script, and the Unix socket it
- *   reaches Agent Lookout through.
+ * - Jump reaches sessions in VS Code, Windows Terminal, standalone PowerShell,
+ *   or Command Prompt. There is no tmux pane to select, and the desktop app has no link.
+ * - Stop is limited to background jobs (`claude stop`), since Windows has no
+ *   graceful POSIX signal to stop interactive terminal or editor sessions.
  */
 export const CLAUDE_CODE_WINDOWS_CAPABILITIES: SourceCapabilities = {
   ...CLAUDE_CODE_CAPABILITIES,
   jump: {
     level: "partly",
     reason:
-      "Only in VS Code. On Windows there is no tmux pane or Terminal tab to reach, and the desktop app has no link.",
+      "In VS Code, Windows Terminal, PowerShell, or Command Prompt. The desktop app has no link.",
   },
   stop: {
-    level: "no",
+    level: "partly",
     reason:
-      "Not on Windows, where there is no ps to confirm a session's process by its start time, and no POSIX signal to stop it.",
-  },
-  answer: {
-    level: "no",
-    reason:
-      "Not on Windows: the plugin's hook is a POSIX sh script, and it reaches Agent Lookout through a Unix socket.",
+      "Background jobs only (via claude stop). Windows has no POSIX signal to stop interactive terminal or editor sessions gracefully.",
   },
 };
 
@@ -443,21 +434,19 @@ export function createClaudeCodeAdapter(options: ClaudeCodeAdapterOptions = {}):
   const platform = options.platform ?? process.platform;
   const onWindows = platform === "win32";
   const paths = pathsOf(platform);
-  // With AGENT_LOOKOUT_STOP off, or on Windows, nothing is offered Stop,
-  // whatever the collector passed.
-  const stops = stopOff(env) || onWindows ? undefined : options.stops;
+  // With AGENT_LOOKOUT_STOP off, nothing is offered Stop, whatever the collector passed.
+  const stops = stopOff(env) ? undefined : options.stops;
   const answersOff = env.AGENT_LOOKOUT_ANSWER?.trim().toLowerCase() === "off";
   const lastMessagesOff = lastMessageOff(env);
-  // On Windows what cannot be done there is said whatever the settings are.
-  const declared: SourceCapabilities = onWindows
-    ? CLAUDE_CODE_WINDOWS_CAPABILITIES
-    : stopOff(env) || answersOff
+  const baseDeclared = onWindows ? CLAUDE_CODE_WINDOWS_CAPABILITIES : CLAUDE_CODE_CAPABILITIES;
+  const declared: SourceCapabilities =
+    stopOff(env) || answersOff
       ? {
-          ...CLAUDE_CODE_CAPABILITIES,
+          ...baseDeclared,
           ...(stopOff(env) && { stop: STOP_TURNED_OFF }),
           ...(answersOff && { answer: ANSWER_TURNED_OFF }),
         }
-      : CLAUDE_CODE_CAPABILITIES;
+      : baseDeclared;
   // Token counts are read with the last message, so the first setting that stops it says why.
   const tokensOff = transcriptsOff
     ? TOKENS_WITHOUT_TRANSCRIPTS
@@ -537,7 +526,15 @@ export function createClaudeCodeAdapter(options: ClaudeCodeAdapterOptions = {}):
    */
   function processFacts(): SourceFact[] {
     if (onWindows) {
-      return [{ label: "Process check", value: `signal 0 alone, ${every(pollIntervalMs)}` }];
+      return [
+        { label: "Process check", value: "Win32_Process CreationDate" },
+        {
+          label: "Process check run",
+          value: startCheck.asked()
+            ? `${every(START_CHECK_TTL_MS)} while a session's process runs, and sooner when another appears`
+            : "not run",
+        },
+      ];
     }
     return [
       { label: "Process check", value: "ps -o pid=,lstart= -p <pids>" },
@@ -759,6 +756,7 @@ export function createClaudeCodeAdapter(options: ClaudeCodeAdapterOptions = {}):
       const found = withStopOffers(result.sessions, live, answer, {
         sessionsDir,
         background: !neverRun,
+        signals: !onWindows,
       });
       stops.set(found.targets);
       return { ...result, sessions: found.sessions };

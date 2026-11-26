@@ -14,8 +14,21 @@ describe.skipIf(process.platform !== "darwin")("readProcessTableWithPs on macOS"
   });
 });
 
-describe.skipIf(process.platform === "darwin")("readProcessTableWithPs elsewhere", () => {
-  test("asks nothing, since only macOS has a Terminal or an iTerm2", async () => {
-    expect((await readProcessTableWithPs()).size).toBe(0);
+describe.skipIf(process.platform !== "win32")("readProcessTableWithPs on Windows", () => {
+  test("lists this process with its parent and executable via Win32_Process", async () => {
+    const table = await readProcessTableWithPs();
+
+    expect(table.get(process.pid)?.ppid).toBe(process.ppid);
+    expect(table.get(process.pid)?.path).not.toBe("");
+    expect(table.get(process.pid)?.tty).toBe("");
   });
 });
+
+describe.skipIf(process.platform === "darwin" || process.platform === "win32")(
+  "readProcessTableWithPs elsewhere",
+  () => {
+    test("asks nothing, since only macOS has a Terminal or an iTerm2 and Windows uses Win32_Process", async () => {
+      expect((await readProcessTableWithPs()).size).toBe(0);
+    });
+  },
+);

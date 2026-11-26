@@ -2,6 +2,11 @@ import os from "node:os";
 
 import { CLAUDE_HOME_ENV } from "../adapters/claude-code/index.ts";
 import { pathsOf } from "../files/paths.ts";
+import {
+  defaultNamedPipePath,
+  MAX_NAMED_PIPE_CHARS,
+  validateWindowsNamedPipe,
+} from "./windows/namedPipe.ts";
 
 /**
  * The settings for answering permission prompts from the dashboard, read once
@@ -9,19 +14,20 @@ import { pathsOf } from "../files/paths.ts";
  *
  * - `AGENT_LOOKOUT_ANSWER=off` turns it off altogether: no socket is opened,
  *   no request is held and there is no answer route.
- * - `AGENT_LOOKOUT_ANSWER_SOCKET` names the socket the plugin's hook sends its
- *   requests to, `~/.agent-lookout/answer.sock` by default. The hook reads the
- *   same variable, so a test can point both at a folder of its own. With
- *   Agent Lookout makes its own folder, `~/.agent-lookout`, private when it
- *   is not; a folder it did not make, named by this variable, it never
- *   changes, and answering is off when others can open it. With
- *   `AGENT_LOOKOUT_CLAUDE_HOME` set, sessions are read from another folder
- *   than the one Claude Code's hooks run for, so nothing is answered unless
- *   this is set too.
+ * - `AGENT_LOOKOUT_ANSWER_SOCKET` names the endpoint the plugin's hook sends
+ *   its requests to: `~/.agent-lookout/answer.sock` on macOS/Linux, or the
+ *   per-user named pipe `\\.\pipe\agent-lookout-<hash>` on Windows by default.
+ *   The hook reads the same variable, so a test can point both at a socket or
+ *   pipe of its own. On macOS/Linux Agent Lookout makes its own folder,
+ *   `~/.agent-lookout`, private when it is not; a folder it did not make,
+ *   named by this variable, it never changes, and answering is off when others
+ *   can open it. With `AGENT_LOOKOUT_CLAUDE_HOME` set, sessions are read from
+ *   another folder than the one Claude Code's hooks run for, so nothing is
+ *   answered unless this is set too.
  * - `AGENT_LOOKOUT_ANSWER_WAIT` is how long a request is held, in seconds,
  *   before the session's own prompt is left to decide: 300 by default, from 5
- *   to 540, which stays under the time the hook gives curl and the time
- *   Claude Code gives the hook.
+ *   to 540, which stays under the time the hook gives curl/PowerShell and the
+ *   time Claude Code gives the hook.
  */
 
 export const ANSWER_ENV = "AGENT_LOOKOUT_ANSWER";
@@ -60,13 +66,6 @@ export type AnswerSetup =
       quiet?: true;
     };
 
-/**
- * Why nothing is answered on Windows: the plugin's hook is a POSIX sh script,
- * and the socket it sends to is a Unix socket.
- */
-export const WINDOWS_PROBLEM =
-  "Permission prompts are not answered from Agent Lookout on Windows: the plugin's hook is a POSIX sh script, and it reaches Agent Lookout through a Unix socket.";
-
 /** Whether `AGENT_LOOKOUT_ANSWER` is `off`. */
 export function answerOff(env: NodeJS.ProcessEnv): boolean {
   return env[ANSWER_ENV]?.trim().toLowerCase() === "off";
@@ -81,7 +80,7 @@ export function holdMsFrom(value: string | undefined): number | null {
   return ms < MIN_HOLD_MS || ms > MAX_HOLD_MS ? null : ms;
 }
 
-/** Where the socket goes, and how long a request is held, or why answering is off. */
+/** Where the endpoint goes, and how long a request is held, or why answering is off. */
 export function readAnswerSetup(
   env: NodeJS.ProcessEnv,
   homeDir: string = os.homedir(),
@@ -90,16 +89,6 @@ export function readAnswerSetup(
   const holdMs = holdMsFrom(env[ANSWER_WAIT_ENV]);
   if (answerOff(env)) {
     return { on: false, socketPath: null, holdMs: holdMs ?? DEFAULT_HOLD_MS, problem: null };
-  }
-  // Said in the Sources view and the guide, so not again at every start.
-  if (platform === "win32") {
-    return {
-      on: false,
-      socketPath: null,
-      holdMs: holdMs ?? DEFAULT_HOLD_MS,
-      problem: WINDOWS_PROBLEM,
-      quiet: true,
-    };
   }
   if (holdMs === null) {
     return {
@@ -117,6 +106,33 @@ export function readAnswerSetup(
       holdMs,
       problem: `${CLAUDE_HOME_ENV} is set, so permission prompts are not answered. Set ${ANSWER_SOCKET_ENV} as well to answer them.`,
       quiet: true,
+    };
+  }
+  if (platform === "win32") {
+    if (named) {
+      const pipePath = validateWindowsNamedPipe(named);
+      if (pipePath === null) {
+        return {
+          on: false,
+          socketPath: null,
+          holdMs,
+          problem: `${ANSWER_SOCKET_ENV} on Windows must name a pipe under \\\\.\\pipe\\ (letters, digits, ., _ or -), at most ${MAX_NAMED_PIPE_CHARS} characters, so answering is off.`,
+        };
+      }
+      return {
+        on: true,
+        socketPath: pipePath,
+        holdMs,
+        problem: null,
+        ownFolder: false,
+      };
+    }
+    return {
+      on: true,
+      socketPath: defaultNamedPipePath(homeDir),
+      holdMs,
+      problem: null,
+      ownFolder: true,
     };
   }
   // A Unix socket's path, by the rules of the system's paths.

@@ -59,9 +59,9 @@ describe("editorEnvironment", () => {
 
 describe("createEditorRunner", () => {
   test.each([
-    ["AGENT_LOOKOUT_EDITOR_JUMP is off", { AGENT_LOOKOUT_EDITOR_JUMP: "off" }, "darwin"],
+    ["AGENT_LOOKOUT_EDITOR_JUMP is off on darwin", { AGENT_LOOKOUT_EDITOR_JUMP: "off" }, "darwin"],
+    ["AGENT_LOOKOUT_EDITOR_JUMP is off on win32", { AGENT_LOOKOUT_EDITOR_JUMP: "off" }, "win32"],
     ["this is Linux", {}, "linux"],
-    ["this is Windows", {}, "win32"],
   ] as const)("starts nothing when %s", async (_what, env, platform) => {
     vi.mocked(execFile).mockClear();
     const run = createEditorRunner({ env, platform });
@@ -72,6 +72,29 @@ describe("createEditorRunner", () => {
       ]),
     ).toEqual({ ok: false, timedOut: false });
     expect(execFile).not.toHaveBeenCalled();
+  });
+
+  test("on win32 with jump enabled, starts the program it is given", async () => {
+    vi.mocked(execFile).mockClear();
+    vi.mocked(execFile).mockImplementation(((
+      _file: string,
+      _args: readonly string[],
+      _options: unknown,
+      callback: (error: Error | null) => void,
+    ) => {
+      callback(null);
+      return { stdin: { end: () => {} } };
+    }) as unknown as typeof execFile);
+    const exe = "C:\\Program Files\\Microsoft VS Code\\Code.exe";
+    const run = createEditorRunner({ env: {}, platform: "win32" });
+    expect(await run(exe, ["--new-window", "C:\\Users\\example\\code\\demo"])).toEqual({
+      ok: true,
+    });
+    expect(execFile).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(execFile).mock.calls[0]?.slice(0, 2)).toEqual([
+      exe,
+      ["--new-window", "C:\\Users\\example\\code\\demo"],
+    ]);
   });
 
   test("on a Mac with it on, starts the program it is given, with the arguments as they are", async () => {

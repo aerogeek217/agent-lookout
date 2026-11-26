@@ -16,6 +16,11 @@ export interface StopOfferOptions {
    * may be run at all, since `claude stop` is the way to stop one.
    */
   background: boolean;
+  /**
+   * Whether interactive sessions can be stopped by sending POSIX `SIGTERM`.
+   * False on Windows, where `process.kill(pid, "SIGTERM")` hard-kills processes.
+   */
+  signals?: boolean;
 }
 
 const KEY_SECRET = randomBytes(16);
@@ -70,6 +75,7 @@ function targetFor(
     registryFile: path.join(options.sessionsDir, `${entry.pid}.json`),
   };
   if (entry.kind === "interactive") {
+    if (options.signals === false) return null;
     return surface === "terminal" || surface === "vscode" ? { ...found, how: "signal" } : null;
   }
   if (entry.kind === "bg" && options.background && surface !== "desktop") {

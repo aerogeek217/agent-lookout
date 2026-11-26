@@ -4,6 +4,7 @@ import path from "node:path/posix";
 
 import type { EditorApp } from "../../core/sessions/session.ts";
 import type { ProcessFacts } from "../processes/processTable.ts";
+import { windowsEditorOfProgram } from "./windows/windowsEditor.ts";
 
 // Which editor a process runs under, read from a table of processes. Pure, so
 // every odd chain can be tested.
@@ -99,6 +100,8 @@ export function editorOfProcess(
       const app = editorOfBundle(bundle);
       return app === null ? undefined : { app, bundle };
     }
+    const windowsEditor = windowsEditorOfProgram(facts.path);
+    if (windowsEditor !== null) return windowsEditor;
     passed.add(current);
     current = facts.ppid;
   }

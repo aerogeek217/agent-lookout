@@ -171,4 +171,16 @@ describe("editorOfProcess", () => {
     ];
     expect(editorOfProcess(SESSION, processTable(rows))?.bundle).toBe(VSCODE_BUNDLE);
   });
+
+  test("finds Windows VS Code executables along the ancestor chain", () => {
+    const winCode = "C:\\Program Files\\Microsoft VS Code\\Code.exe";
+    const rows: ProcessRow[] = [
+      [800, 1, "??", winCode],
+      [SESSION, 800, "??", "C:\\Users\\example\\.local\\bin\\claude.exe"],
+    ];
+    expect(editorOfProcess(SESSION, processTable(rows))).toEqual({
+      app: "VS Code",
+      bundle: winCode,
+    });
+  });
 });

@@ -1,4 +1,5 @@
 import { runPs } from "./ps.ts";
+import { readWindowsProcessParents } from "./windows/processCache.ts";
 
 /** Each process's parent, by pid. Empty when `ps` could not be asked. */
 export type ReadProcessParents = () => Promise<Map<number, number>>;
@@ -20,8 +21,9 @@ export function parseProcessParents(stdout: string): Map<number, number> {
   return parents;
 }
 
-/** Asks `ps` for every process's parent, in one run, on every system but Windows. */
+/** Asks `ps` (or Windows `Win32_Process`) for every process's parent, in one run. */
 export const readProcessParentsWithPs: ReadProcessParents = async () => {
+  if (process.platform === "win32") return readWindowsProcessParents();
   const answer = await runPs(PS_PARENTS_ARGS);
   return answer.ok ? parseProcessParents(answer.stdout) : new Map();
 };

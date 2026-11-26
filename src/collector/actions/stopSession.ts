@@ -52,6 +52,8 @@ export interface StopperOptions {
   /** Where `AGENT_LOOKOUT_CLAUDE_HOME`, `AGENT_LOOKOUT_CLAUDE_BIN` and `AGENT_LOOKOUT_CLAUDE_FEED` are read. */
   env: NodeJS.ProcessEnv;
   homeDir?: string;
+  /** The system this collector runs on. On Windows, POSIX `SIGTERM` is never sent. Defaults to this system. */
+  platform?: NodeJS.Platform;
   /** Reads a registry file again. Defaults to `readRegularFile`, which follows no link and reads no pipe. */
   readFile?: (file: string) => Promise<string>;
   /** Asks `ps` when processes started, with nothing remembered from before. */
@@ -127,13 +129,14 @@ const realSleep = (ms: number) =>
 export function createStopper(options: StopperOptions): Stopper {
   const { env } = options;
   const homeDir = options.homeDir ?? os.homedir();
+  const platform = options.platform ?? process.platform;
   const readFile = options.readFile ?? readRegularFile;
   const readStarts = options.readStarts ?? readProcessStartsWithPs;
   const readParents = options.readParents ?? readProcessParentsWithPs;
   const kill: Kill = options.kill ?? ((pid, signal) => process.kill(pid, signal));
   const isAlive = options.isAlive ?? isProcessAlive;
   const run = options.run ?? runProgram;
-  const findBinary = options.findBinary ?? (() => findClaudeBinary({ env, homeDir }));
+  const findBinary = options.findBinary ?? (() => findClaudeBinary({ env, homeDir, platform }));
   const now = options.now ?? Date.now;
   const sleep = options.sleep ?? realSleep;
   const waitMs = options.waitMs ?? STOP_WAIT_MS;
@@ -147,6 +150,9 @@ export function createStopper(options: StopperOptions): Stopper {
   });
 
   async function confirm(target: StopTarget): Promise<Confirmed> {
+    if (platform === "win32" && target.how === "signal") {
+      return { ok: false, reason: "unsupported" };
+    }
     const { pid } = target;
     // Never the first process, Agent Lookout itself or what it was started from.
     if (!Number.isSafeInteger(pid) || pid <= 1 || pid === ownPid || pid === parentPid) {
@@ -226,6 +232,7 @@ export function createStopper(options: StopperOptions): Stopper {
 
   async function act(target: StopTarget): Promise<Acted> {
     if (target.how === "background") return stopJob(target.jobId);
+    if (platform === "win32") return "unsupported";
     try {
       kill(target.pid, "SIGTERM");
       return "signalled";

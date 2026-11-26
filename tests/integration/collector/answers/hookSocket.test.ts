@@ -4,7 +4,7 @@ import { request } from "node:http";
 import net from "node:net";
 import path from "node:path";
 
-import { expect, onTestFinished, test as anyTest, vi } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 
 import {
   ANOTHER_COPY,
@@ -15,9 +15,11 @@ import {
 import type { HookReply, HookRequest } from "@collector/answers/heldAsks";
 import { tempDir } from "@tests/support/node/tempFiles";
 
-// The hook's socket is a Unix socket, which Windows does not give a path in a
-// folder, so these run on macOS and Linux only.
-const test = anyTest.skipIf(process.platform === "win32");
+// Filesystem folder/socket permissions and socket-file replacement apply to
+// Unix sockets on macOS and Linux only; Windows uses named pipes.
+const posixTest = test.skipIf(process.platform === "win32");
+
+let pipeSeq = 0;
 
 const UUID = "00000000-0000-4000-8000-000000000001";
 
@@ -53,6 +55,15 @@ function standInAsks() {
 }
 
 async function started(folder?: string, ownFolder?: boolean) {
+  if (process.platform === "win32" && folder === undefined) {
+    pipeSeq += 1;
+    const socketPath = `\\\\.\\pipe\\agent-lookout-socket-test-${process.pid}-${pipeSeq}`;
+    const stand = standInAsks();
+    const socket = createHookSocket({ socketPath, asks: stand.asks, ownFolder });
+    const start = await socket.start();
+    onTestFinished(() => socket.close());
+    return { socket, socketPath, dir: "", start, ...stand };
+  }
   const dir = folder ?? path.join(await tempDir(), "al");
   const socketPath = path.join(dir, "answer.sock");
   const stand = standInAsks();
@@ -86,7 +97,7 @@ function send(
   });
 }
 
-test("the socket is this user's alone: mode 0600 in a folder of mode 0700", async () => {
+posixTest("the socket is this user's alone: mode 0600 in a folder of mode 0700", async () => {
   const { socketPath, dir, start } = await started();
   expect(start).toEqual({ ok: true });
   expect((await lstat(socketPath)).isSocket()).toBe(true);
@@ -94,24 +105,30 @@ test("the socket is this user's alone: mode 0600 in a folder of mode 0700", asyn
   expect((await stat(dir)).mode & 0o777).toBe(0o700);
 });
 
-test("Agent Lookout's own folder, when others can read it, is made this user's alone", async () => {
-  const dir = path.join(await tempDir(), "al");
-  await mkdir(dir, { mode: 0o755 });
-  await chmod(dir, 0o755);
-  const { start } = await started(dir, true);
-  expect(start).toEqual({ ok: true });
-  expect((await stat(dir)).mode & 0o777).toBe(0o700);
-});
+posixTest(
+  "Agent Lookout's own folder, when others can read it, is made this user's alone",
+  async () => {
+    const dir = path.join(await tempDir(), "al");
+    await mkdir(dir, { mode: 0o755 });
+    await chmod(dir, 0o755);
+    const { start } = await started(dir, true);
+    expect(start).toEqual({ ok: true });
+    expect((await stat(dir)).mode & 0o777).toBe(0o700);
+  },
+);
 
-test("a folder it did not make, that others can read, is left as it is, and answering is off", async () => {
-  const dir = path.join(await tempDir(), "shared");
-  await mkdir(dir, { mode: 0o755 });
-  await chmod(dir, 0o755);
-  const { start, socketPath } = await started(dir);
-  expect(start).toEqual({ ok: false, problem: expect.stringContaining("Other users can open") });
-  expect((await stat(dir)).mode & 0o777).toBe(0o755);
-  await expect(lstat(socketPath)).rejects.toThrow();
-});
+posixTest(
+  "a folder it did not make, that others can read, is left as it is, and answering is off",
+  async () => {
+    const dir = path.join(await tempDir(), "shared");
+    await mkdir(dir, { mode: 0o755 });
+    await chmod(dir, 0o755);
+    const { start, socketPath } = await started(dir);
+    expect(start).toEqual({ ok: false, problem: expect.stringContaining("Other users can open") });
+    expect((await stat(dir)).mode & 0o777).toBe(0o755);
+    await expect(lstat(socketPath)).rejects.toThrow();
+  },
+);
 
 test("a permission request is held, with all but what is shown let go, and answered on its own connection", async () => {
   const { socketPath, received, asks } = await started();
@@ -195,7 +212,7 @@ test("a second copy listens once the first has closed", async () => {
   expect(await send(first.socketPath, { path: "/elsewhere" })).toEqual({ status: 200, body: "" });
 });
 
-test("a leftover socket nobody answers on is replaced", async () => {
+posixTest("a leftover socket nobody answers on is replaced", async () => {
   const dir = path.join(await tempDir(), "al");
   await mkdir(dir, { mode: 0o700 });
   const socketPath = path.join(dir, "answer.sock");
@@ -219,7 +236,7 @@ test("a leftover socket nobody answers on is replaced", async () => {
   expect(await send(socketPath, { path: "/elsewhere" })).toEqual({ status: 200, body: "" });
 });
 
-test("something other than a socket at the path is never removed", async () => {
+posixTest("something other than a socket at the path is never removed", async () => {
   const dir = path.join(await tempDir(), "al");
   await mkdir(dir, { mode: 0o700 });
   await writeFile(path.join(dir, "answer.sock"), "a file of the person's");
@@ -228,7 +245,7 @@ test("something other than a socket at the path is never removed", async () => {
   expect((await lstat(path.join(dir, "answer.sock"))).isFile()).toBe(true);
 });
 
-test("closing never removes a socket another copy has made there since", async () => {
+posixTest("closing never removes a socket another copy has made there since", async () => {
   const { socket, socketPath } = await started();
   const closing = socket.close();
   const next = net.createServer();
@@ -245,5 +262,9 @@ test("closing lets every held request go and removes the socket", async () => {
   await socket.close();
   expect(asks.dropAll).toHaveBeenCalled();
   expect(await answer).toEqual({ status: 200, body: "" });
-  await expect(lstat(socketPath)).rejects.toThrow();
+  if (process.platform === "win32") {
+    expect(await send(socketPath, {})).toMatchObject({ error: expect.any(String) });
+  } else {
+    await expect(lstat(socketPath)).rejects.toThrow();
+  }
 });

@@ -5,19 +5,21 @@ import path from "node:path";
 
 import { readRequestBody } from "../handler.ts";
 import { readHookRequest, type HeldAsks, type HookReply } from "./heldAsks.ts";
+import { isWindowsNamedPipe } from "./windows/namedPipe.ts";
 
 /**
- * The Unix socket the Agent Lookout plugin's hook sends each permission
- * request to, by curl, in `~/.agent-lookout/answer.sock` unless
+ * The local endpoint the Agent Lookout plugin's hook sends each permission
+ * request to: a Unix domain socket in `~/.agent-lookout/answer.sock` on
+ * macOS/Linux (reached by `curl`), or a per-user named pipe under `\\.\pipe\`
+ * on Windows (reached by PowerShell `NamedPipeClientStream`), unless
  * `AGENT_LOOKOUT_ANSWER_SOCKET` says otherwise.
  *
- * It is a socket and not a port, so the Mac app, which opens no port, can
- * listen too, and no web page can reach it: a browser cannot connect to a
- * Unix socket. Its folder is this user's alone, mode 0700, and the socket
- * itself is 0600, so only this user's programs can connect. One copy of
- * Agent Lookout listens at a time: a copy that finds another answering there
- * leaves it be, and tries again later (`answering.ts`), and a socket nobody
- * answers on is a leftover, replaced.
+ * It uses an IPC socket/pipe rather than a TCP port so browsers cannot reach
+ * it: a web page cannot connect to a Unix socket or a Windows named pipe. On
+ * POSIX systems the folder is mode 0700 and the socket 0600; on Windows the
+ * named pipe is opened with `readableAll: false` and `writableAll: false`. One
+ * copy of Agent Lookout listens at a time: a copy that finds another answering
+ * there leaves it be and tries again later (`answering.ts`).
  *
  * It takes one kind of request: `POST /hooks/permission-request`, with the
  * header `X-Agent-Lookout-Hook: permission-request`, a JSON body of at most 1
@@ -149,6 +151,7 @@ export function createHookSocket(options: HookSocketOptions): HookSocket {
   const maxBody = options.maxBodyBytes ?? MAX_HOOK_BODY_BYTES;
   const bodyTimeoutMs = options.bodyTimeoutMs ?? HOOK_BODY_TIMEOUT_MS;
   const uid = options.uid ?? process.getuid?.() ?? -1;
+  const isNamedPipe = isWindowsNamedPipe(socketPath);
   const folder = path.dirname(socketPath);
   let server: http.Server | null = null;
 
@@ -226,8 +229,10 @@ export function createHookSocket(options: HookSocketOptions): HookSocket {
   return {
     async start() {
       if (server !== null) return { ok: true };
-      const problem = (await readyFolder()) ?? (await freePath());
-      if (problem !== null) return { ok: false, problem };
+      if (!isNamedPipe) {
+        const problem = (await readyFolder()) ?? (await freePath());
+        if (problem !== null) return { ok: false, problem };
+      }
       const listening = http.createServer(
         { requestTimeout: 0, headersTimeout: bodyTimeoutMs, keepAliveTimeout: 1_000 },
         (req, res) => {
@@ -235,25 +240,36 @@ export function createHookSocket(options: HookSocketOptions): HookSocket {
         },
       );
       listening.maxConnections = MAX_CONNECTIONS;
-      const listened = await new Promise<string | null>((resolve) => {
-        listening.once("error", (error) =>
-          resolve(
-            errorCode(error) === "EADDRINUSE"
-              ? ANOTHER_COPY
-              : `Agent Lookout could not listen at ${socketPath}, so answering is off.`,
-          ),
-        );
-        listening.listen(socketPath, () => resolve(null));
+      const listenError = await new Promise<NodeJS.ErrnoException | null>((resolve) => {
+        listening.once("error", (error) => resolve(error as NodeJS.ErrnoException));
+        if (isNamedPipe) {
+          listening.listen({ path: socketPath, readableAll: false, writableAll: false }, () =>
+            resolve(null),
+          );
+        } else {
+          listening.listen(socketPath, () => resolve(null));
+        }
       });
-      if (listened !== null) return { ok: false, problem: listened };
+      if (listenError !== null) {
+        if (listenError.code === "EADDRINUSE") return { ok: false, problem: ANOTHER_COPY };
+        if (isNamedPipe && listenError.code === "EACCES" && (await answers(socketPath))) {
+          return { ok: false, problem: ANOTHER_COPY };
+        }
+        return {
+          ok: false,
+          problem: `Agent Lookout could not listen at ${socketPath}, so answering is off.`,
+        };
+      }
       listening.on("error", () => {
         // A connection that went wrong is that connection's problem alone.
       });
-      try {
-        await chmod(socketPath, 0o600);
-      } catch {
-        listening.close();
-        return { ok: false, problem: `The socket at ${socketPath} could not be made private.` };
+      if (!isNamedPipe) {
+        try {
+          await chmod(socketPath, 0o600);
+        } catch {
+          listening.close();
+          return { ok: false, problem: `The socket at ${socketPath} could not be made private.` };
+        }
       }
       server = listening;
       return { ok: true };

@@ -11,6 +11,20 @@
 #
 # It sends nothing anywhere else, and changes nothing on this computer.
 
+case "${OS:-}:${OSTYPE:-}" in
+  Windows_NT:* | *:msys* | *:cygwin*)
+    ps_dir=$(dirname "$0")
+    if command -v cygpath >/dev/null 2>&1; then
+      ps_script=$(cygpath -w "$ps_dir/ask-agent-lookout.ps1")
+    else
+      ps_script="$ps_dir/ask-agent-lookout.ps1"
+    fi
+    ps_bin=$(command -v powershell.exe 2>/dev/null || command -v pwsh.exe 2>/dev/null || printf '%s' 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe')
+    MSYS2_ARG_CONV_EXCL='*' exec "$ps_bin" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$ps_script"
+    exit 0
+    ;;
+esac
+
 sock="${AGENT_LOOKOUT_ANSWER_SOCKET:-$HOME/.agent-lookout/answer.sock}"
 [ -S "$sock" ] || exit 0
 

@@ -3,6 +3,11 @@ import { lstat, realpath } from "node:fs/promises";
 import { EDITOR_FOLDER_CHECK_TIMEOUT_MS } from "../../core/api.ts";
 import { editorOfBundle, isPlainPath, type EditorWindow } from "./editorWindows.ts";
 import type { RunEditor } from "./program.ts";
+import {
+  isPlainWindowsPath,
+  isWindowsFolderPath,
+  windowsEditorOfProgram,
+} from "./windows/windowsEditor.ts";
 
 // The one thing the collector does to an editor: runs the editor's own command
 // with `--new-window` and a session's folder. The editor brings forward the
@@ -20,18 +25,20 @@ export const EDITOR_COMMAND = "Contents/Resources/app/bin/code";
 /** What the command is told: open in a window of its own unless one has exactly this folder. */
 export const NEW_WINDOW = "--new-window";
 
-/**
- * Whether a session's folder may be handed to an editor, by its text: a plain
- * whole path with no part ending in `.app`, in any case, so it is neither an
- * app nor inside one, and neither `/` nor the person's home folder, which
- * would be opened whole. The home folder is each of the paths given, in any
- * case: see `homeFolders`.
- */
-export function isFolderPath(value: unknown, ...homeDirs: readonly string[]): value is string {
+function isPosixFolderPath(value: unknown, ...homeDirs: readonly string[]): value is string {
   if (!isPlainPath(value) || value === "/") return false;
   const folder = value.toLowerCase();
   if (homeDirs.some((homeDir) => homeDir.toLowerCase() === folder)) return false;
   return !folder.split("/").some((part) => part.endsWith(".app"));
+}
+
+/**
+ * Whether a session's folder may be handed to an editor, by its text: a plain
+ * POSIX path not inside an `.app`, `/`, or the home folder, or a canonical
+ * Windows drive folder path (`C:\...`) not matching a drive root or home folder.
+ */
+export function isFolderPath(value: unknown, ...homeDirs: readonly string[]): value is string {
+  return isPosixFolderPath(value, ...homeDirs) || isWindowsFolderPath(value, ...homeDirs);
 }
 
 /**
@@ -71,8 +78,13 @@ export function editorCommandFor(
   folder: string,
   homeDir: string,
 ): EditorCommand | null {
+  if (isPlainWindowsPath(editor.bundle)) {
+    if (windowsEditorOfProgram(editor.bundle)?.app !== editor.app) return null;
+    if (!isWindowsFolderPath(folder, homeDir)) return null;
+    return { program: editor.bundle, args: [NEW_WINDOW, folder] };
+  }
   if (!isPlainPath(editor.bundle) || editorOfBundle(editor.bundle) !== editor.app) return null;
-  if (!isFolderPath(folder, homeDir)) return null;
+  if (!isPosixFolderPath(folder, homeDir)) return null;
   return { program: `${editor.bundle}/${EDITOR_COMMAND}`, args: [NEW_WINDOW, folder] };
 }
 

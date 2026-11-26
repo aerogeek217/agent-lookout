@@ -900,7 +900,7 @@ describe("the collector's own notifications", () => {
     };
 
     expect(said({ platform: "linux" })).toEqual([NOTIFICATIONS_NOT_SHOWN_LINE]);
-    expect(said({ platform: "win32" })).toEqual([NOTIFICATIONS_NOT_SHOWN_LINE]);
+    expect(said({ platform: "win32" })).toEqual([]);
     expect(said({ platform: "linux", on: false })).toEqual([]);
     // A host that brings a notifier of its own, as a desktop app would, shows them.
     expect(said({ platform: "linux", notifier: true })).toEqual([]);

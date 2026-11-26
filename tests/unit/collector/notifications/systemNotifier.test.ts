@@ -7,6 +7,7 @@ import {
   systemNotificationsShownOn,
 } from "@collector/notifications/systemNotifier";
 import type { RunOsascript } from "@collector/processes/osascript";
+import { buildToastXml, type RunWindowsToast } from "@collector/notifications/windowsNotifier";
 import { oneLine } from "@core/text";
 
 const shownFine: RunOsascript = async () => ({ ok: true, stdout: "" });
@@ -85,17 +86,35 @@ describe("the system notifier", () => {
     expect(OSASCRIPT).toBe("/usr/bin/osascript");
   });
 
-  test.each(["linux", "win32", "freebsd"] as const)("on %s it runs nothing", (platform) => {
+  test("on Windows it runs runWindows with Toast XML and never osascript", () => {
     const run = vi.fn<RunOsascript>(shownFine);
+    const runWindows = vi.fn<RunWindowsToast>(async () => {});
+    const notice = { title: "email-templates", body: "Waiting for you" };
 
-    createSystemNotifier({ platform, run }).show({ title: "checkout-flow", body: "Waiting" });
+    createSystemNotifier({ platform: "win32", run, runWindows }).show(notice);
 
     expect(run).not.toHaveBeenCalled();
+    expect(runWindows).toHaveBeenCalledExactlyOnceWith(buildToastXml(notice));
+    expect(systemNotificationsShownOn("win32")).toBe(true);
+  });
+
+  test.each(["linux", "freebsd"] as const)("on %s it runs nothing", (platform) => {
+    const run = vi.fn<RunOsascript>(shownFine);
+    const runWindows = vi.fn<RunWindowsToast>(async () => {});
+
+    createSystemNotifier({ platform, run, runWindows }).show({
+      title: "checkout-flow",
+      body: "Waiting",
+    });
+
+    expect(run).not.toHaveBeenCalled();
+    expect(runWindows).not.toHaveBeenCalled();
     expect(systemNotificationsShownOn(platform)).toBe(false);
   });
 
-  test("macOS is the one system it shows them on", () => {
+  test("macOS and Windows show system notifications", () => {
     expect(systemNotificationsShownOn("darwin")).toBe(true);
+    expect(systemNotificationsShownOn("win32")).toBe(true);
   });
 
   test("when osascript is missing or fails, nothing is thrown and nothing is left unhandled", async () => {

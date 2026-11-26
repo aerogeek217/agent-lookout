@@ -93,6 +93,32 @@ describe("which sessions can be stopped", () => {
     expect(sessions[0]).not.toHaveProperty("stop");
   });
 
+  test("with signals false (as on Windows), interactive sessions get no Stop while background jobs still do", () => {
+    const interactive = entry({ entrypoint: "cli" });
+    const job = entry({
+      pid: 5001,
+      sessionId: ids.background,
+      kind: "bg",
+      entrypoint: "sdk-cli",
+    });
+    const answer: FeedEntry[] = [
+      { pid: 5001, sessionId: ids.background, id: "7c5dcf5d", status: "working" },
+    ];
+    const sessions = [interactive, job].map((one) => sessionFromRegistry(one, context));
+    const { sessions: offered, targets } = withStopOffers(sessions, [interactive, job], answer, {
+      sessionsDir: SESSIONS_DIR,
+      background: true,
+      signals: false,
+    });
+    expect(offered[0]).not.toHaveProperty("stop");
+    expect(offered[1]?.stop).toMatchObject({ how: "background" });
+    expect(targets.get(`claude-code:${ids.busy}`)).toBeUndefined();
+    expect(targets.get(`claude-code:${ids.background}`)).toMatchObject({
+      how: "background",
+      jobId: "7c5dcf5d",
+    });
+  });
+
   test("a background job is stopped by its job's id, from the command's answer", () => {
     const job = entry({
       pid: 5001,

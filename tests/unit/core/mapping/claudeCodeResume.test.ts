@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 
 import {
   claudeCodeSessionId,
+  powershellQuoted,
   resumeCommand,
   sessionResumeCommand,
   shellQuoted,
@@ -102,10 +103,38 @@ describe("resumeCommand", () => {
     ["a folder from the current one", "./demo"],
     ["a home folder written with a tilde", "~/code/demo"],
     ["a folder with spaces before it", "  /Users/example/code/demo"],
-    // The command is for a POSIX shell, so a session on Windows has none.
-    ["a Windows folder", "C:\\Users\\example\\code\\demo"],
+    // Forward-slash Windows paths, UNC shares, verbatim device paths, and drive-relative paths stay rejected.
     ["a Windows folder written with /", "C:/Users/example/code/demo"],
+    ["a UNC network path", "\\\\server\\share\\demo"],
+    ["a Windows verbatim device path", "\\\\?\\C:\\Users\\example\\code\\demo"],
+    ["a Windows drive-relative path", "C:Users\\example\\demo"],
   ])("gives no command for %s", (_name, folder) => {
+    expect(resumeCommand(ID, folder)).toBeNull();
+  });
+
+  test("builds PowerShell-safe Set-Location commands for Windows drive folders", () => {
+    expect(resumeCommand(ID, "C:\\Users\\example\\code\\demo")).toBe(
+      `Set-Location -LiteralPath 'C:\\Users\\example\\code\\demo'; if ($?) { claude --resume ${ID} }`,
+    );
+    expect(resumeCommand(ID, "D:\\it's\\$env:PATH\\`tick`;[brackets]")).toBe(
+      `Set-Location -LiteralPath 'D:\\it''s\\$env:PATH\\\`tick\`;[brackets]'; if ($?) { claude --resume ${ID} }`,
+    );
+    expect(resumeCommand(ID.toUpperCase(), "c:\\work\\My App")).toBe(
+      `Set-Location -LiteralPath 'c:\\work\\My App'; if ($?) { claude --resume ${ID.toUpperCase()} }`,
+    );
+  });
+
+  test.each([
+    ["a newline", "C:\\Users\\example\\demo\n"],
+    ["a carriage return", "C:\\Users\\example\\demo\r"],
+    ["NUL", "C:\\Users\\example\\demo\u0000"],
+    ["a tab", "C:\\Users\\example\\demo\there"],
+    ["a right-to-left override", "C:\\Users\\example\\\u202edemo"],
+    ["a left curly single quote", "C:\\Users\\example\\\u2018demo"],
+    ["a right curly single quote", "C:\\Users\\example\\\u2019demo"],
+    ["a single low-9 quote", "C:\\Users\\example\\\u201ademo"],
+    ["a single high-reversed-9 quote", "C:\\Users\\example\\\u201bdemo"],
+  ])("gives no command for a Windows folder holding %s", (_name, folder) => {
     expect(resumeCommand(ID, folder)).toBeNull();
   });
 
@@ -177,6 +206,13 @@ describe("shellQuoted", () => {
       expect(unquoted(shellQuoted(text))).toBe(text);
     },
   );
+});
+
+describe("powershellQuoted", () => {
+  test("doubles single quotes and leaves backslashes and metacharacters literal", () => {
+    expect(powershellQuoted("C:\\it's\\$env:HOME\\`a`")).toBe("'C:\\it''s\\$env:HOME\\`a`'");
+    expect(powershellQuoted("'''")).toBe("''''''''");
+  });
 });
 
 describe("claudeCodeSessionId", () => {

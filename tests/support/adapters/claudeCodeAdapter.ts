@@ -85,9 +85,12 @@ export const PROCESS_CHECK_RUN =
  * adapter handed no tab finder and no stop targets. `ran` says whether `ps` has
  * been asked, and `polled` how often the adapter is polled.
  */
-export const processFacts = (ran: boolean, polled = "every 2 seconds") =>
+export const processFacts = (ran: boolean) =>
   process.platform === "win32"
-    ? [{ label: "Process check", value: `signal 0 alone, ${polled}` }]
+    ? [
+        { label: "Process check", value: "Win32_Process CreationDate" },
+        { label: "Process check run", value: ran ? PROCESS_CHECK_RUN : "not run" },
+      ]
     : [
         { label: "Process check", value: PROCESS_CHECK },
         { label: "Process check run", value: ran ? PROCESS_CHECK_RUN : "not run" },
@@ -110,7 +113,7 @@ export const watching = (
     { label: "Registry read", value: registryRead },
     { label: "Command", value: command ?? "claude agents --json --all" },
     { label: "Command run", value: commandRun },
-    ...processFacts(read, read ? registryRead : undefined),
+    ...processFacts(read),
     { label: "Transcript read", value: transcriptRead },
   ];
 };

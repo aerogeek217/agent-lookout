@@ -1,6 +1,7 @@
 import type { TerminalApp } from "../../core/sessions/session.ts";
 import type { OsascriptResult, RunOsascript } from "./program.ts";
 import { isTtyPath, type TerminalTab } from "./terminalTabs.ts";
+import type { RunWindowsFocus } from "./windows/focusWindow.ts";
 
 // The one thing the collector does to Terminal and iTerm2: bring forward the
 // tab that shows a terminal. Each app has one fixed script, which never
@@ -67,7 +68,7 @@ export const ITERM_SCRIPT = [
   "end run",
 ] as const;
 
-const SCRIPTS: Record<TerminalApp, readonly string[]> = {
+const SCRIPTS: Partial<Record<TerminalApp, readonly string[]>> = {
   Terminal: TERMINAL_SCRIPT,
   iTerm2: ITERM_SCRIPT,
 };
@@ -80,8 +81,9 @@ const SCRIPTS: Record<TerminalApp, readonly string[]> = {
  * The `--` keeps osascript from reading the argument as one of its own options.
  */
 export function focusTabArgs(tab: TerminalTab): string[] | null {
-  if (!Object.hasOwn(SCRIPTS, tab.app) || !isTtyPath(tab.tty)) return null;
-  return [...SCRIPTS[tab.app].flatMap((line) => ["-e", line]), "--", tab.tty];
+  const script = Object.hasOwn(SCRIPTS, tab.app) ? SCRIPTS[tab.app] : undefined;
+  if (script === undefined || !isTtyPath(tab.tty)) return null;
+  return [...script.flatMap((line) => ["-e", line]), "--", tab.tty];
 }
 
 export type FocusFailure = "tab-gone" | "not-allowed" | "failed";
@@ -109,8 +111,15 @@ export function focusOutcomeOf(result: OsascriptResult): FocusOutcome {
   return { ok: false, reason: "failed" };
 }
 
-/** Brings a tab forward. Nothing is run for a tab whose arguments cannot be built. */
-export async function focusTab(tab: TerminalTab, run: RunOsascript): Promise<FocusOutcome> {
+/** Brings a macOS tab or Windows terminal window forward. Nothing is run for invalid targets. */
+export async function focusTab(
+  tab: TerminalTab,
+  run: RunOsascript,
+  runWindows?: RunWindowsFocus,
+): Promise<FocusOutcome> {
+  if (tab.pid !== undefined) {
+    return runWindows ? await runWindows(tab.pid) : { ok: false, reason: "failed" };
+  }
   const args = focusTabArgs(tab);
   if (args === null) return { ok: false, reason: "failed" };
   return focusOutcomeOf(await run(args));

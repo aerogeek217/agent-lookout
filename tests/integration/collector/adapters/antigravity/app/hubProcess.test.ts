@@ -71,8 +71,16 @@ describe.skipIf(process.platform !== "darwin")("the app's hub, in the real ps", 
   }, 10_000);
 });
 
-describe.skipIf(process.platform === "darwin")("the app's hub on Linux and Windows", () => {
+describe.skipIf(process.platform !== "linux")("the app's hub on Linux", () => {
   test("is not looked for, so nothing is run", async () => {
     expect(await createHubProcessReader().read()).toEqual({ ok: false });
+  });
+});
+
+describe.skipIf(process.platform !== "win32")("the app's hub on Windows", () => {
+  test("reads Windows processes cleanly without throwing", async () => {
+    const answer = await createHubProcessReader().read();
+    if (answer.ok) expect(typeof answer.running).toBe("boolean");
+    else expect(answer).toEqual({ ok: false });
   });
 });

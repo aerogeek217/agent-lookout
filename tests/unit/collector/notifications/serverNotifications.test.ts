@@ -177,7 +177,7 @@ describe("the one switch", () => {
     const on = { AGENT_LOOKOUT_NOTIFICATIONS: "on" };
     expect(notificationsAtStartLine(on, false)).toBe(NOTIFICATIONS_NOT_SHOWN_LINE);
     expect(NOTIFICATIONS_NOT_SHOWN_LINE).toBe(
-      "AGENT_LOOKOUT_NOTIFICATIONS is on, but Agent Lookout shows notifications itself on macOS only, so it shows none here. A dashboard tab with notifications on still shows them.",
+      "AGENT_LOOKOUT_NOTIFICATIONS is on, but Agent Lookout shows notifications itself on macOS and Windows only, so it shows none here. A dashboard tab with notifications on still shows them.",
     );
     expect(notificationsAtStartLine(on, true)).toBeNull();
     expect(notificationsAtStartLine({}, false)).toBeNull();

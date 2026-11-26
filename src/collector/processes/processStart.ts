@@ -1,4 +1,5 @@
 import { runPs } from "./ps.ts";
+import { readWindowsProcessStarts } from "./windows/processCache.ts";
 
 /**
  * Telling whether a pid still belongs to the process a registry file was
@@ -79,6 +80,17 @@ const LSTART_SHAPE = /^[A-Z][a-z]{2} ([A-Z][a-z]{2}) (\d{1,2}) (\d{2}):(\d{2}):(
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
+/** Windows FILETIME UTC (100ns ticks since 1601-01-01): 17–19 digits, as Claude Code records on Windows. */
+const FILETIME_SHAPE = /^\d{17,19}$/;
+const FILETIME_EPOCH_OFFSET_MS = 11_644_473_600_000n;
+
+function filetimeMs(value: string): number | undefined {
+  if (!FILETIME_SHAPE.test(value)) return undefined;
+  const ms = BigInt(value) / 10_000n - FILETIME_EPOCH_OFFSET_MS;
+  if (ms < 0n || ms > BigInt(Number.MAX_SAFE_INTEGER)) return undefined;
+  return Number(ms);
+}
+
 function collapse(value: string): string {
   return value.trim().replace(/\s+/g, " ");
 }
@@ -96,18 +108,19 @@ function lstartMs(value: string): number | undefined {
 }
 
 /**
- * When a process started, from what `ps -o lstart=` printed with `TZ=UTC`, in
- * epoch milliseconds, to the second. Null for anything not in that form.
+ * When a process started, from what `ps -o lstart=` printed with `TZ=UTC` or a
+ * Windows UTC FILETIME string, in epoch milliseconds. Null for anything not in those forms.
  */
 export function processStartTime(value: string): number | null {
-  return lstartMs(collapse(value)) ?? null;
+  const collapsed = collapse(value);
+  return lstartMs(collapsed) ?? filetimeMs(collapsed) ?? null;
 }
 
 /**
- * Compares the start time a registry file recorded with the one `ps` reports now.
+ * Compares the start time a registry file recorded with the one `ps` or Windows reports now.
  *
- * Only two values that both look like `ps` output and are more than a minute
- * apart are "different", or more than `withinMs` apart when that is given.
+ * Only two values that both look like valid process start times and are more than
+ * a minute apart are "different", or more than `withinMs` apart when that is given.
  * Anything that cannot be compared is "unknown".
  */
 export function compareProcessStart(
@@ -120,8 +133,8 @@ export function compareProcessStart(
   const now = collapse(actual);
   if (before === "" || now === "") return "unknown";
   if (before === now) return "same";
-  const beforeMs = lstartMs(before);
-  const nowMs = lstartMs(now);
+  const beforeMs = lstartMs(before) ?? filetimeMs(before);
+  const nowMs = lstartMs(now) ?? filetimeMs(now);
   if (beforeMs === undefined || nowMs === undefined) return "unknown";
   return Math.abs(beforeMs - nowMs) <= withinMs ? "same" : "different";
 }
@@ -154,6 +167,7 @@ export function parseProcessStarts(stdout: string): Map<number, string> {
  */
 export const readProcessStartsWithPs: ReadProcessStarts = async (pids) => {
   if (pids.length === 0) return new Map();
+  if (process.platform === "win32") return readWindowsProcessStarts(pids, { fresh: true });
   const answer = await runPs(psStartArgs(pids), { utc: true });
   // `ps` reports an error when one of the pids has gone and still prints the
   // others, so the output is read whatever the exit code was.

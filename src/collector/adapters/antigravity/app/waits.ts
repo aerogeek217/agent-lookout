@@ -1,4 +1,5 @@
 import type { FileInfo } from "../../../files/readOnlyIo.ts";
+import { runWindowsSqlite, type RunWindowsSqlite } from "../../../sqlite/windowsSqlite.ts";
 import {
   findSqlite,
   readArguments,
@@ -6,6 +7,7 @@ import {
   summariesUri,
   RETRY_MS,
   type RunSqlite,
+  type SqliteAnswer,
 } from "./summaries.ts";
 
 /**
@@ -34,7 +36,7 @@ import {
  *
  * A chat's database is read again only when its size or modified time
  * changed since a read that worked, or a minute after one that did not.
- * Nothing is read on Windows.
+ * On Windows, `node:sqlite` reads an ephemeral read-only snapshot (`windowsSqlite.ts`).
  */
 
 /** `CORTEX_STEP_STATUS_WAITING` in Antigravity's program: the newest step's status while the app waits for the person. */
@@ -80,9 +82,9 @@ export function newestStep(stdout: string): NewestStep | null | undefined {
  *
  * waiting      its newest step waits for the person, since `since`
  * not-waiting  it has no step that waits, or no step yet
- * not-read     there was nothing to read: no database, its `-wal` file is there, or Windows
+ * not-read     there was nothing to read: no database or its `-wal` file is there
  * no-sqlite    no `sqlite3` was found to read it
- * failed       `sqlite3` did not answer, or its answer could not be read
+ * failed       SQLite did not answer, or its answer could not be read
  */
 export type Wait =
   | { state: "waiting"; since: number }
@@ -109,10 +111,12 @@ const NOT_READ: Wait = { state: "not-read" };
 export function createWaitReader(options: {
   platform: NodeJS.Platform;
   run?: RunSqlite;
+  runWindows?: RunWindowsSqlite;
   find?: () => Promise<string | null>;
 }): WaitReader {
   const { platform } = options;
   const run = options.run ?? runSqlite;
+  const runWindows = options.runWindows ?? runWindowsSqlite;
   const find = options.find ?? (() => findSqlite());
   /** Each chat's last read, with its database as it was then, when it was made, and its newest step. */
   const last = new Map<string, { wait: Wait; info: FileInfo; at: number; idx: number | null }>();
@@ -124,7 +128,7 @@ export function createWaitReader(options: {
     logThere: boolean,
     at: number,
   ): Promise<Wait> {
-    if (platform === "win32" || info === null || info.kind !== "file" || logThere) {
+    if (info === null || info.kind !== "file" || logThere) {
       last.delete(id);
       return NOT_READ;
     }
@@ -139,12 +143,17 @@ export function createWaitReader(options: {
     const worked = before?.wait.state === "waiting" || before?.wait.state === "not-waiting";
     if (before !== undefined && (worked ? unchanged : !due)) return before.wait;
 
-    const binary = await find();
-    if (binary === null) {
-      last.set(id, { wait: { state: "no-sqlite" }, info, at, idx: null });
-      return { state: "no-sqlite" };
+    let answer: SqliteAnswer;
+    if (platform === "win32") {
+      answer = await runWindows({ file, query: NEWEST_STEP_QUERY, includeWal: false });
+    } else {
+      const binary = await find();
+      if (binary === null) {
+        last.set(id, { wait: { state: "no-sqlite" }, info, at, idx: null });
+        return { state: "no-sqlite" };
+      }
+      answer = await run(binary, waitArguments(file));
     }
-    const answer = await run(binary, waitArguments(file));
     const step = answer.ok ? newestStep(answer.stdout) : undefined;
     let wait: Wait;
     if (step === undefined) {

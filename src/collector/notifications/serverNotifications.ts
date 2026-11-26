@@ -99,7 +99,7 @@ export function notificationsOnAtStart(env: NodeJS.ProcessEnv): boolean {
 }
 
 /** What is said at start when the setting is on and nothing here can show a notification. */
-export const NOTIFICATIONS_NOT_SHOWN_LINE = `${NOTIFICATIONS_ENV} is on, but Agent Lookout shows notifications itself on macOS only, so it shows none here. A dashboard tab with notifications on still shows them.`;
+export const NOTIFICATIONS_NOT_SHOWN_LINE = `${NOTIFICATIONS_ENV} is on, but Agent Lookout shows notifications itself on macOS and Windows only, so it shows none here. A dashboard tab with notifications on still shows them.`;
 
 /**
  * The one line to say at start about `AGENT_LOOKOUT_NOTIFICATIONS`, or null.

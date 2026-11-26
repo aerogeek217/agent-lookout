@@ -37,7 +37,7 @@ case "$*" in
     echo "  formatter@tools"
     if [ -f "$STUB_DIR/installed" ]; then echo "  agent-lookout@agent-lookout"; fi
     ;;
-  "plugin marketplace add Olanetsoft/agent-lookout") ;;
+  "plugin marketplace add aerogeek217/agent-lookout") ;;
   "plugin install agent-lookout@agent-lookout") : > "$STUB_DIR/installed" ;;
   *) exit 2 ;;
 esac`;
@@ -83,7 +83,7 @@ describe.skipIf(process.platform === "win32")(
 
       expect(await lines(path.join(stubDir, "args.log"))).toEqual([
         "plugin list",
-        "plugin marketplace add Olanetsoft/agent-lookout",
+        "plugin marketplace add aerogeek217/agent-lookout",
         "plugin install agent-lookout@agent-lookout",
         "plugin list",
       ]);

@@ -179,11 +179,11 @@ The [Mac app](#mac-app) installs it the first time it opens, when it finds Claud
 With `npx agent-lookout`, or to do it yourself, in Claude Code, run:
 
 ```text
-/plugin marketplace add Olanetsoft/agent-lookout
+/plugin marketplace add aerogeek217/agent-lookout
 /plugin install agent-lookout@agent-lookout
 ```
 
-From a shell, `claude plugin marketplace add Olanetsoft/agent-lookout` and `claude plugin install agent-lookout@agent-lookout` do the same. To remove it, run `/plugin uninstall agent-lookout@agent-lookout`, or `claude plugin uninstall agent-lookout@agent-lookout` from a shell. The hook needs `curl`, which macOS has, and most Linux systems do. On Windows the plugin does nothing, and Claude Code asks as usual. [plugins/agent-lookout/README.md](../plugins/agent-lookout/README.md) says what the hook does, and [Answer a permission prompt](GUIDE.md#answer-a-permission-prompt) what the page shows.
+From a shell, `claude plugin marketplace add aerogeek217/agent-lookout` and `claude plugin install agent-lookout@agent-lookout` do the same. To remove it, run `/plugin uninstall agent-lookout@agent-lookout`, or `claude plugin uninstall agent-lookout@agent-lookout` from a shell. On macOS and Linux the hook needs `curl`; on Windows it delegates to PowerShell over a per-user named pipe (`\\.\pipe\agent-lookout-<hash>`). [plugins/agent-lookout/README.md](../plugins/agent-lookout/README.md) says what the hook does, and [Answer a permission prompt](GUIDE.md#answer-a-permission-prompt) what the page shows.
 
 ## From the repository
 

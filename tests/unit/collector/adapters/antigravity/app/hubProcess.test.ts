@@ -6,6 +6,8 @@ import {
   HUB_TABLE_ARGS,
   hubInTable,
   hubLiveness,
+  WINDOWS_HUB_IN_APP,
+  windowsHubInTable,
 } from "@collector/adapters/antigravity/app/hubProcess";
 import { HOME, HUB, IDE_SERVER, NOW, programTable, SECOND } from "@tests/fixtures/antigravity";
 
@@ -95,13 +97,62 @@ describe("createHubProcessReader", () => {
     expect(await throwing.read()).toEqual({ ok: false });
   });
 
-  test("on Linux and Windows, where the hub is not known yet, nothing is run", async () => {
-    for (const platform of ["linux", "win32"] as const) {
-      const ps = standInPs(programTable([HUB]));
-      const reader = createHubProcessReader({ platform, run: ps.run });
-      expect(await reader.read()).toEqual({ ok: false });
-      expect(ps.asked).toEqual([]);
-    }
+  test("on Linux, where the hub is not known yet, nothing is run", async () => {
+    const ps = standInPs(programTable([HUB]));
+    const reader = createHubProcessReader({ platform: "linux", run: ps.run });
+    expect(await reader.read()).toEqual({ ok: false });
+    expect(ps.asked).toEqual([]);
+  });
+
+  test("on Windows, matches Antigravity Desktop's language_server.exe case-insensitively and ignores Antigravity IDE", async () => {
+    expect(WINDOWS_HUB_IN_APP).toBe("\\antigravity\\resources\\bin\\language_server.exe");
+    const ideOnly = new Map([
+      [
+        10,
+        {
+          path: "C:\\Users\\example\\AppData\\Local\\Programs\\Antigravity IDE\\resources\\bin\\language_server.exe",
+        },
+      ],
+    ]);
+    expect(windowsHubInTable(ideOnly)).toBe(false);
+
+    const withDesktopHub = new Map([
+      ...ideOnly,
+      [
+        20,
+        {
+          path: "C:\\Users\\example\\AppData\\Local\\Programs\\antigravity\\resources\\bin\\language_server.exe",
+        },
+      ],
+    ]);
+    expect(windowsHubInTable(withDesktopHub)).toBe(true);
+
+    const runningReader = createHubProcessReader({
+      platform: "win32",
+      readWindows: async () => ({
+        ok: true,
+        processes: new Map([
+          [
+            20,
+            {
+              pid: 20,
+              ppid: 1,
+              startFileTime: "134401891606606980",
+              name: "language_server.exe",
+              executablePath:
+                "C:\\Users\\example\\AppData\\Local\\Programs\\Antigravity\\resources\\bin\\language_server.exe",
+            },
+          ],
+        ]),
+      }),
+    });
+    expect(await runningReader.read()).toEqual({ ok: true, running: true });
+
+    const failedReader = createHubProcessReader({
+      platform: "win32",
+      readWindows: async () => ({ ok: false }),
+    });
+    expect(await failedReader.read()).toEqual({ ok: false });
   });
 });
 

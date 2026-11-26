@@ -1,4 +1,7 @@
-import { TERMINAL_APPS, type TerminalApp } from "@core/sessions/session";
+import { type TerminalApp } from "@core/sessions/session";
+
+/** Only macOS terminal apps trigger macOS Automation consent prompts. */
+const MAC_AUTOMATION_APPS: readonly TerminalApp[] = ["Terminal", "iTerm2"];
 
 /**
  * Where the page keeps the terminal apps it has said macOS will ask about, as
@@ -13,7 +16,7 @@ const saidHere = new Set<TerminalApp>();
 function storedApps(): TerminalApp[] {
   try {
     const stored = localStorage.getItem(AUTOMATION_NOTE_STORAGE_KEY) ?? "";
-    return TERMINAL_APPS.filter((app) => stored.split(",").includes(app));
+    return MAC_AUTOMATION_APPS.filter((app) => stored.split(",").includes(app));
   } catch {
     // Storage can be blocked.
     return [];
@@ -25,16 +28,17 @@ function storedApps(): TerminalApp[] {
  * it is said once on a browser, the first time a tab of that app is jumped to.
  */
 export function automationNoteDue(app: TerminalApp): boolean {
-  return !saidHere.has(app) && !storedApps().includes(app);
+  return MAC_AUTOMATION_APPS.includes(app) && !saidHere.has(app) && !storedApps().includes(app);
 }
 
 /** Records that the line has been said for this app, so it is not said again. */
 export function automationNoteSaid(app: TerminalApp): void {
+  if (!MAC_AUTOMATION_APPS.includes(app)) return;
   const said = new Set([...storedApps(), app]);
   try {
     localStorage.setItem(
       AUTOMATION_NOTE_STORAGE_KEY,
-      TERMINAL_APPS.filter((name) => said.has(name)).join(","),
+      MAC_AUTOMATION_APPS.filter((name) => said.has(name)).join(","),
     );
   } catch {
     // Storage can be blocked. It is said once on this page instead.

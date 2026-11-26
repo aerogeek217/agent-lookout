@@ -1,24 +1,32 @@
 import { spawn } from "node:child_process";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { expect, onTestFinished, test as anyTest } from "vitest";
+import { expect, onTestFinished, test } from "vitest";
 
 import { ALLOW_OUTPUT, DENY_OUTPUT } from "@collector/answers/heldAsks";
+import { defaultNamedPipePath } from "@collector/answers/windows/namedPipe";
 import { tempDir } from "@tests/support/node/tempFiles";
 
-// The hook is a POSIX sh script that speaks over a Unix socket, so it is run on
-// macOS and Linux only. What Claude Code is told to run is read on every system.
-const test = anyTest.skipIf(process.platform === "win32");
-
-// The plugin's hook, run as Claude Code runs it: the request on stdin, with
-// the socket named by AGENT_LOOKOUT_ANSWER_SOCKET, against a stand-in for
-// Agent Lookout that the test answers for.
+// The plugin's hook, run as Claude Code runs it: `ask-agent-lookout.sh` on
+// macOS and Linux (Unix socket), and `ask-agent-lookout.ps1` on Windows (named
+// pipe), with the endpoint named by AGENT_LOOKOUT_ANSWER_SOCKET, against a
+// stand-in for Agent Lookout that the test answers for.
 
 const SCRIPT = fileURLToPath(
   new URL("../../../../../plugins/agent-lookout/hooks/ask-agent-lookout.sh", import.meta.url),
 );
+const PS_SCRIPT = fileURLToPath(
+  new URL("../../../../../plugins/agent-lookout/hooks/ask-agent-lookout.ps1", import.meta.url),
+);
+
+let pipeSeq = 0;
+const nextEndpoint = async () =>
+  process.platform === "win32"
+    ? `\\\\.\\pipe\\agent-lookout-hook-test-${process.pid}-${(pipeSeq += 1)}`
+    : path.join(await tempDir(), "answer.sock");
 
 const INPUT = JSON.stringify({
   session_id: "00000000-0000-4000-8000-000000000001",
@@ -37,10 +45,27 @@ interface Run {
 function runHook(env: Record<string, string>): Promise<Run> {
   const started = Date.now();
   return new Promise((resolve) => {
-    const child = spawn("/bin/sh", [SCRIPT], {
-      env: { PATH: "/usr/bin:/bin", HOME: "/nonexistent-home", ...env },
-      stdio: ["pipe", "pipe", "pipe"],
-    });
+    const isWindows = process.platform === "win32";
+    const child = isWindows
+      ? spawn(
+          "powershell.exe",
+          ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", PS_SCRIPT],
+          {
+            env: {
+              SystemRoot: process.env.SystemRoot ?? "C:\\Windows",
+              TEMP: process.env.TEMP ?? os.tmpdir(),
+              TMP: process.env.TMP ?? os.tmpdir(),
+              USERPROFILE: "C:\\nonexistent-home",
+              ...env,
+            },
+            stdio: ["pipe", "pipe", "pipe"],
+            windowsHide: true,
+          },
+        )
+      : spawn("/bin/sh", [SCRIPT], {
+          env: { PATH: "/usr/bin:/bin", HOME: "/nonexistent-home", ...env },
+          stdio: ["pipe", "pipe", "pipe"],
+        });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString("utf8")));
@@ -56,9 +81,12 @@ function runHook(env: Record<string, string>): Promise<Run> {
   });
 }
 
-/** A stand-in for Agent Lookout's socket, answering each request as the test says. */
-async function standIn(answer: (req: IncomingMessage, res: ServerResponse, body: string) => void) {
-  const socketPath = path.join(await tempDir(), "answer.sock");
+/** A stand-in for Agent Lookout's socket or pipe, answering each request as the test says. */
+async function standIn(
+  answer: (req: IncomingMessage, res: ServerResponse, body: string) => void,
+  customPath?: string,
+) {
+  const socketPath = customPath ?? (await nextEndpoint());
   const seen: { headers: IncomingMessage["headers"]; url?: string; body: string }[] = [];
   const server = createServer((req, res) => {
     let body = "";
@@ -78,16 +106,26 @@ async function standIn(answer: (req: IncomingMessage, res: ServerResponse, body:
 
 test("with no socket, it prints nothing and exits 0 at once, so the session asks as usual", async () => {
   const run = await runHook({
-    AGENT_LOOKOUT_ANSWER_SOCKET: path.join(await tempDir(), "answer.sock"),
+    AGENT_LOOKOUT_ANSWER_SOCKET: await nextEndpoint(),
   });
   expect(run).toMatchObject({ code: 0, stdout: "", stderr: "" });
-  expect(run.ms).toBeLessThan(1_500);
+  expect(run.ms).toBeLessThan(process.platform === "win32" ? 4_000 : 1_500);
 });
 
-test("with no socket named, it looks in ~/.agent-lookout, and finding none prints nothing", async () => {
+test("with no socket named, it looks in the default per-user endpoint, and finding none prints nothing", async () => {
   const run = await runHook({});
   expect(run).toMatchObject({ code: 0, stdout: "", stderr: "" });
 });
+
+test.skipIf(process.platform !== "win32")(
+  "on Windows without AGENT_LOOKOUT_ANSWER_SOCKET, it connects to the default per-user pipe for USERPROFILE",
+  async () => {
+    const fakeHome = await tempDir();
+    await standIn((_req, res) => res.end(ALLOW_OUTPUT), defaultNamedPipePath(fakeHome));
+    const run = await runHook({ USERPROFILE: fakeHome });
+    expect(run).toMatchObject({ code: 0, stdout: `${ALLOW_OUTPUT}\n`, stderr: "" });
+  },
+);
 
 test("it hands the request over whole, as the one kind of request the socket takes", async () => {
   const { socketPath, seen } = await standIn((_req, res) => res.end());
@@ -160,30 +198,37 @@ test("a listener that never answers is given up on in time, with nothing printed
     AGENT_LOOKOUT_HOOK_MAX_TIME: "1",
   });
   expect(run).toMatchObject({ code: 0, stdout: "" });
-  expect(run.ms).toBeLessThan(5_000);
+  expect(run.ms).toBeLessThan(process.platform === "win32" ? 8_000 : 5_000);
 });
 
-anyTest(
-  "the hook Claude Code is given runs this script, under the time Claude Code gives it",
-  async () => {
-    const { readFile } = await import("node:fs/promises");
-    const hooks = JSON.parse(
-      await readFile(path.join(path.dirname(SCRIPT), "hooks.json"), "utf8"),
-    ) as { hooks: Record<string, { matcher: string; hooks: Record<string, unknown>[] }[]> };
-    expect(Object.keys(hooks.hooks)).toEqual(["PermissionRequest"]);
-    const [hook] = hooks.hooks.PermissionRequest?.[0]?.hooks ?? [];
-    expect(hook).toMatchObject({
-      type: "command",
-      command: '"${CLAUDE_PLUGIN_ROOT}"/hooks/ask-agent-lookout.sh',
-      timeout: 600,
-    });
-    const script = await readFile(SCRIPT, "utf8");
-    // curl gives up before Claude Code would end the hook.
-    expect(script).toContain("AGENT_LOOKOUT_HOOK_MAX_TIME:-580");
-    // The two answers it prints are Agent Lookout's own, letter for letter.
-    expect(script).toContain(`'${ALLOW_OUTPUT}'`);
-    expect(script).toContain(`'${DENY_OUTPUT}'`);
-    // No ~/.curlrc is read.
-    expect(script).toMatch(/"\$curl" -q /);
-  },
-);
+test("the hook Claude Code is given runs this script, under the time Claude Code gives it", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const hooks = JSON.parse(
+    await readFile(path.join(path.dirname(SCRIPT), "hooks.json"), "utf8"),
+  ) as {
+    hooks: Record<string, { matcher: string; hooks: Record<string, unknown>[] }[]>;
+  };
+  expect(Object.keys(hooks.hooks)).toEqual(["PermissionRequest"]);
+  const [hook] = hooks.hooks.PermissionRequest?.[0]?.hooks ?? [];
+  expect(hook).toMatchObject({
+    type: "command",
+    command: '"${CLAUDE_PLUGIN_ROOT}"/hooks/ask-agent-lookout.sh',
+    timeout: 600,
+  });
+  const script = await readFile(SCRIPT, "utf8");
+  // curl gives up before Claude Code would end the hook.
+  expect(script).toContain("AGENT_LOOKOUT_HOOK_MAX_TIME:-580");
+  // The two answers it prints are Agent Lookout's own, letter for letter.
+  expect(script).toContain(`'${ALLOW_OUTPUT}'`);
+  expect(script).toContain(`'${DENY_OUTPUT}'`);
+  // No ~/.curlrc is read.
+  expect(script).toMatch(/"\$curl" -q /);
+  // Delegates cleanly to PowerShell on Windows.
+  expect(script).toContain("ask-agent-lookout.ps1");
+
+  const psScript = await readFile(PS_SCRIPT, "utf8");
+  expect(psScript).toContain("$limit = 580");
+  expect(psScript).toContain("NamedPipeClientStream");
+  expect(psScript).toContain(`'${ALLOW_OUTPUT}'`);
+  expect(psScript).toContain(`'${DENY_OUTPUT}'`);
+});

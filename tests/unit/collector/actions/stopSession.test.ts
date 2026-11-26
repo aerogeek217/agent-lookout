@@ -83,6 +83,7 @@ function stopperIn(world: World, options: Partial<StopperOptions> = {}) {
   const stopper = createStopper({
     env: { AGENT_LOOKOUT_CLAUDE_BIN: BIN },
     homeDir: "/Users/example",
+    platform: "linux",
     readFile,
     readStarts,
     readParents: async () => new Map(PARENTS),
@@ -392,6 +393,25 @@ describe("sending the stop", () => {
     const { stopper, run } = stopperIn(terminalSession(), {
       env: { AGENT_LOOKOUT_CLAUDE_HOME: "/tmp/elsewhere", AGENT_LOOKOUT_CLAUDE_BIN: BIN },
     });
+    expect(await stopper.act(JOB)).toBe("stopped");
+    expect(run.mock.calls[0]?.[1]).toEqual(["stop", "7c5dcf5d"]);
+  });
+
+  test("on win32 refuses interactive signal targets without calling kill, and still stops background jobs", async () => {
+    const world = terminalSession();
+    const { stopper, kill, run } = stopperIn(world, { platform: "win32" });
+    expect(await stopper.confirm(SIGNAL)).toEqual({ ok: false, reason: "unsupported" });
+    expect(await stopper.act(SIGNAL)).toBe("unsupported");
+    expect(kill).not.toHaveBeenCalled();
+
+    world.file = registryFile({
+      pid: PID,
+      sessionId: ids.background,
+      kind: "bg",
+      entrypoint: "sdk-cli",
+      procStart: STARTED,
+    });
+    expect((await stopper.confirm(JOB)).ok).toBe(true);
     expect(await stopper.act(JOB)).toBe("stopped");
     expect(run.mock.calls[0]?.[1]).toEqual(["stop", "7c5dcf5d"]);
   });

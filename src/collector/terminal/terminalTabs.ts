@@ -4,18 +4,22 @@ import path from "node:path/posix";
 
 import type { TerminalApp } from "../../core/sessions/session.ts";
 import type { ProcessFacts } from "../processes/processTable.ts";
+import { windowsTerminalOfProcess } from "./windows/windowsTerminal.ts";
 
 // Which terminal app a process runs in, and on which of its terminals, read
 // from a table of processes. Pure, so every odd chain can be tested.
 
-/** A tab of a terminal app, as the collector knows it. */
+/** A tab or window of a terminal app, as the collector knows it. */
 export interface TerminalTab {
   app: TerminalApp;
   /**
-   * The terminal device the tab shows, `/dev/ttys003`, which no other tab has
-   * while it is open. The only thing a script is ever aimed with.
+   * The terminal device the tab shows on macOS, `/dev/ttys003`, which no
+   * other tab has while it is open. Empty string on Windows, where `pid` names
+   * the window host instead.
    */
   tty: string;
+  /** On Windows, the host process ID whose main window Jump brings forward. */
+  pid?: number;
 }
 
 /** Where macOS keeps Terminal's executable. */
@@ -72,8 +76,9 @@ export function tabOfProcess(
   homeDir: string,
 ): TerminalTab | undefined {
   const own = table.get(pid);
-  const tty = own ? ttyPathOf(own.tty) : null;
-  if (!own || tty === null) return undefined;
+  if (!own) return undefined;
+  const tty = ttyPathOf(own.tty);
+  if (tty === null) return windowsTerminalOfProcess(pid, table);
 
   const passed = new Set<number>([pid]);
   let current = own.ppid;

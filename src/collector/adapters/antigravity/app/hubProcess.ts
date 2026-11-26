@@ -1,6 +1,8 @@
 import type { AntigravityLiveness } from "../../../../core/mapping/antigravityMapping.ts";
 import { WRITE_TIME_STEP_MS } from "../../../../core/time.ts";
 import { runPs, type PsAnswer } from "../../../processes/ps.ts";
+import { readWindowsProcesses } from "../../../processes/windows/processCache.ts";
+import type { WindowsProcessAnswer } from "../../../processes/windows/windowsProcesses.ts";
 
 /**
  * Whether Antigravity 2.0 is open, from `ps`, so its chats can be shown as
@@ -32,12 +34,29 @@ export const HUB_TABLE_ARGS = ["-A", "-o", "comm="] as const;
 /** Where the hub is inside the app, which ends the full path `ps` prints for it, wherever the app is. */
 export const HUB_IN_APP = "/Antigravity.app/Contents/Resources/bin/language_server";
 
+/** Where the hub executable sits in Antigravity Desktop on Windows, matched case-insensitively. */
+export const WINDOWS_HUB_IN_APP = "\\antigravity\\resources\\bin\\language_server.exe";
+
 /** Whether one line of what `ps -A -o comm=` printed is the hub: a full path ending in its place inside the app. */
 export function hubInTable(stdout: string): boolean {
   return stdout.split("\n").some((line) => {
     const program = line.trim();
     return program.startsWith("/") && program.endsWith(HUB_IN_APP);
   });
+}
+
+/** Whether a Windows process table holds Antigravity Desktop's hub executable. */
+export function windowsHubInTable(processes: ReadonlyMap<number, { path: string }>): boolean {
+  for (const entry of processes.values()) {
+    const normalized = entry.path.trim().replaceAll("/", "\\").toLowerCase();
+    if (
+      (/^[a-z]:\\/.test(normalized) || normalized.startsWith("\\\\")) &&
+      normalized.endsWith(WINDOWS_HUB_IN_APP)
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** Whether the hub runs, or `ok: false` when that could not be told. */
@@ -47,21 +66,37 @@ export type HubAnswer = { ok: true; running: boolean } | { ok: false };
 export type RunPs = (args: readonly string[]) => Promise<PsAnswer>;
 
 export interface HubProcessReader {
-  /** Asks `ps` now, on macOS. Elsewhere answers `ok: false` and runs nothing. Never throws. */
+  /** Asks `ps` on macOS or `Win32_Process` on Windows. Elsewhere answers `ok: false`. Never throws. */
   read(): Promise<HubAnswer>;
 }
 
 export function createHubProcessReader(
-  options: { platform?: NodeJS.Platform; run?: RunPs } = {},
+  options: {
+    platform?: NodeJS.Platform;
+    run?: RunPs;
+    readWindows?: () => Promise<WindowsProcessAnswer>;
+  } = {},
 ): HubProcessReader {
   const run = options.run ?? runPs;
+  const readWindows = options.readWindows ?? (() => readWindowsProcesses());
   const platform = options.platform ?? process.platform;
   return {
     async read() {
-      if (platform !== "darwin") return { ok: false };
       try {
-        const table = await run(HUB_TABLE_ARGS);
-        return table.ok ? { ok: true, running: hubInTable(table.stdout) } : { ok: false };
+        if (platform === "darwin") {
+          const table = await run(HUB_TABLE_ARGS);
+          return table.ok ? { ok: true, running: hubInTable(table.stdout) } : { ok: false };
+        }
+        if (platform === "win32") {
+          const answer = await readWindows();
+          if (!answer.ok) return { ok: false };
+          const table = new Map<number, { path: string }>();
+          for (const [pid, entry] of answer.processes) {
+            if (entry.executablePath) table.set(pid, { path: entry.executablePath });
+          }
+          return { ok: true, running: windowsHubInTable(table) };
+        }
+        return { ok: false };
       } catch {
         return { ok: false };
       }

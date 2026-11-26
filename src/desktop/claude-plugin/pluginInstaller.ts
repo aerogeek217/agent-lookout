@@ -5,7 +5,7 @@
 //
 // It runs Claude Code's own commands, and nothing else: `claude plugin list`,
 // to see whether a line names the plugin, then `claude plugin marketplace add
-// Olanetsoft/agent-lookout`, `claude plugin install agent-lookout@agent-lookout`
+// aerogeek217/agent-lookout`, `claude plugin install agent-lookout@agent-lookout`
 // and `claude plugin list` again, to be sure. Each is started directly, never
 // through a shell, with fixed arguments, stdin closed and a timeout, through
 // the same `runProgram` as `claude agents`, in the same environment. Claude
@@ -20,8 +20,8 @@
 // removed. A record that cannot be read, or written, means nothing runs.
 //
 // Nothing runs in a development run, which shares the packaged app's folder of
-// user data, nor where the plugin could do nothing: with answering off, on
-// Windows, or where the app does not run `claude` at all. Those are not
+// user data, nor where the plugin could do nothing: with answering off,
+// or where the app does not run `claude` at all. Those are not
 // remembered, so a later launch with the defaults can still install it.
 // `AGENT_LOOKOUT_PLUGIN_INSTALL=off` at the first launch is remembered, and
 // nothing ever runs.
@@ -114,7 +114,7 @@ export function installRefusal(options: InstallRefusalOptions): PluginInstallRef
   if (env[PLUGIN_INSTALL_ENV]?.trim().toLowerCase() === "off") {
     return { why: "turned-off", recorded: true };
   }
-  // Covers AGENT_LOOKOUT_ANSWER=off, Windows, and AGENT_LOOKOUT_CLAUDE_HOME without a socket.
+  // Covers AGENT_LOOKOUT_ANSWER=off and AGENT_LOOKOUT_CLAUDE_HOME without a socket/pipe.
   if (!readAnswerSetup(env, homeDir, platform).on) return { why: "answering-off", recorded: false };
   // Run only where Agent Lookout would run `claude agents`.
   const feedOff = env[CLAUDE_FEED_ENV]?.trim().toLowerCase() === "off";

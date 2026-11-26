@@ -1,4 +1,5 @@
 import { runPs } from "./ps.ts";
+import { readWindowsProcessTable } from "./windows/processCache.ts";
 
 /** What `ps` says of one process: its parent, its terminal and its program. */
 export interface ProcessFacts {
@@ -52,6 +53,7 @@ export function parseProcessTable(stdout: string): Map<number, ProcessFacts> {
  * but nothing there would come of it.
  */
 export const readProcessTableWithPs: ReadProcessTable = async () => {
+  if (process.platform === "win32") return readWindowsProcessTable();
   if (process.platform !== "darwin") return new Map();
   const answer = await runPs(PS_TABLE_ARGS);
   return answer.ok ? parseProcessTable(answer.stdout) : new Map();

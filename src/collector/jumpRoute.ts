@@ -17,6 +17,7 @@ import { focusTab } from "./terminal/focusTab.ts";
 import type { RunOsascript } from "./terminal/program.ts";
 import type { TabFinder } from "./terminal/tabFinder.ts";
 import type { TerminalTab } from "./terminal/terminalTabs.ts";
+import type { RunWindowsFocus } from "./terminal/windows/focusWindow.ts";
 import type { PaneFinder } from "./tmux/paneFinder.ts";
 import type { TmuxPane } from "./tmux/panes.ts";
 import type { RunTmux } from "./tmux/program.ts";
@@ -42,8 +43,10 @@ export interface JumpRouteOptions {
    * sessions' processes.
    */
   tabs: Pick<TabFinder, "tabOf" | "editorOf" | "forget">;
-  /** Runs osascript, to bring a tab forward. */
+  /** Runs osascript, to bring a macOS tab forward. */
   osascript: RunOsascript;
+  /** Brings a Windows terminal window to the front by PID. */
+  windowsFocus?: RunWindowsFocus;
   /** Runs an editor's own command, to bring its window forward. */
   editor: RunEditor;
   /**
@@ -158,7 +161,7 @@ export function textsIn<Field extends string>(
  * person takes to answer macOS the first time, and no other is made meanwhile.
  */
 export function createJumpRoute(options: JumpRouteOptions) {
-  const { poller, panes, run, tabs, osascript, editor: runEditor } = options;
+  const { poller, panes, run, tabs, osascript, windowsFocus, editor: runEditor } = options;
   const homeDir = options.homeDir ?? os.homedir();
   const now = options.now ?? Date.now;
 
@@ -166,7 +169,7 @@ export function createJumpRoute(options: JumpRouteOptions) {
   let underWay = false;
 
   async function bringForward(pid: number, tab: TerminalTab): Promise<ApiAnswer> {
-    const outcome = await focusTab(tab, osascript);
+    const outcome = await focusTab(tab, osascript, windowsFocus);
     if (outcome.ok) {
       return {
         status: 200,

@@ -195,8 +195,14 @@ export const WAITING_REASONS = ["permission", "question", "other"] as const;
 
 export type WaitingReason = (typeof WAITING_REASONS)[number];
 
-/** The terminal apps whose tabs the collector can bring forward, as they are named. */
-export const TERMINAL_APPS = ["Terminal", "iTerm2"] as const;
+/** The terminal apps whose tabs or windows the collector can bring forward, as they are named. */
+export const TERMINAL_APPS = [
+  "Terminal",
+  "iTerm2",
+  "Windows Terminal",
+  "PowerShell",
+  "Command Prompt",
+] as const;
 
 export type TerminalApp = (typeof TERMINAL_APPS)[number];
 

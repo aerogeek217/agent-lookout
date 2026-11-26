@@ -5,6 +5,7 @@ import {
   createBootClock,
   createProcessStartCheck,
   parseProcessStarts,
+  processStartTime,
   psStartArgs,
   SAME_START_TO_STOP_WITHIN_MS,
   START_CHECK_TTL_MS,
@@ -113,6 +114,18 @@ describe("compareProcessStart", () => {
     expect(compareProcessStart("2023-11-14T22:13:20Z", recorded)).toBe("unknown");
     expect(compareProcessStart("Di Nov 14 22:13:20 2023 CET", recorded)).toBe("unknown");
     expect(compareProcessStart(recorded, "ps: unexpected output")).toBe("unknown");
+  });
+
+  test("compares Windows UTC FILETIME strings, matching sub-millisecond differences and rejecting reused PIDs", () => {
+    const claudeRecorded = "134401891606606988";
+    const win32Actual = "134401891606606980";
+    const twoMinutesLater = "134401892806606980";
+    expect(processStartTime(claudeRecorded)).toBe(1_795_715_560_660);
+    expect(compareProcessStart(claudeRecorded, win32Actual)).toBe("same");
+    expect(compareProcessStart(claudeRecorded, win32Actual, SAME_START_TO_STOP_WITHIN_MS)).toBe(
+      "same",
+    );
+    expect(compareProcessStart(claudeRecorded, twoMinutesLater)).toBe("different");
   });
 });
 

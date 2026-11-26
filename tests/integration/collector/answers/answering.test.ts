@@ -2,7 +2,7 @@ import { chmod, lstat, mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import path from "node:path";
 
-import { describe, expect, onTestFinished, test as anyTest, vi } from "vitest";
+import { describe, expect, onTestFinished, test, vi } from "vitest";
 
 import { createAnswering, TRY_AGAIN_MS } from "@collector/answers/answering";
 import { ALLOW_OUTPUT, DENY_OUTPUT, type StatusReader } from "@collector/answers/heldAsks";
@@ -27,9 +27,13 @@ import { runPermissionHook } from "@tests/support/plugins/permissionHook";
 import { startStandIn, type StandIn } from "@tests/support/node/standIns";
 import { makeClaudeHome, NO_SETTINGS_FILE, tempDir } from "@tests/support/node/tempFiles";
 
-// Answering is for macOS and Linux: the plugin's hook is a POSIX sh script, and
-// it reaches Agent Lookout through a Unix socket. Windows has neither.
-const test = anyTest.skipIf(process.platform === "win32");
+// Unix socket folder permissions and regular-file replacement tests apply to
+// macOS and Linux only; Windows uses named pipes.
+const posixTest = test.skipIf(process.platform === "win32");
+const windowsTest = test.skipIf(process.platform !== "win32");
+
+let pipeSeq = 0;
+const nextPipe = () => `\\\\.\\pipe\\agent-lookout-answering-${process.pid}-${(pipeSeq += 1)}`;
 
 // Answering from end to end: the collector as every host builds it, with its
 // real Claude Code adapter reading a registry folder of the test's own, its
@@ -87,7 +91,8 @@ async function serve(
   const standIn = await startStandIn();
   const file = `${standIn.pid}.json`;
   const claudeHome = await makeClaudeHome({ [file]: entryFor(standIn, status) });
-  const socketPath = path.join(await tempDir(), "al", "answer.sock");
+  const socketPath =
+    process.platform === "win32" ? nextPipe() : path.join(await tempDir(), "al", "answer.sock");
   const notifier = fakeSystemNotifier();
   /** The registry files the held requests' checks have read so far, as the collector reads them. */
   let reads = 0;
@@ -306,32 +311,63 @@ test("with AGENT_LOOKOUT_ANSWER off there is no socket and no route, and the hoo
   expect(response.status).toBe(405);
 });
 
-test("with a socket that could not be opened there is nothing to answer, and a POST that passes the checks gets 405", async () => {
-  // A folder Agent Lookout did not make, that other users can open.
-  const shared = path.join(await tempDir(), "shared");
-  await mkdir(shared, { mode: 0o755 });
-  await chmod(shared, 0o755);
-  const warned: string[] = [];
-  const server = await serve(
-    { AGENT_LOOKOUT_ANSWER_SOCKET: path.join(shared, "answer.sock") },
-    { warn: (line) => warned.push(line) },
-  );
-  expect(warned).toEqual([expect.stringContaining("Other users can open")]);
-  expect((await server.snapshot()).answering).toMatchObject({ state: "unavailable" });
-  const response = await server.answer("0".repeat(32), "allow");
-  expect(response.status).toBe(405);
-  expect(response.headers.allow).toBe("GET");
-});
+posixTest(
+  "with a socket that could not be opened there is nothing to answer, and a POST that passes the checks gets 405",
+  async () => {
+    // A folder Agent Lookout did not make, that other users can open.
+    const shared = path.join(await tempDir(), "shared");
+    await mkdir(shared, { mode: 0o755 });
+    await chmod(shared, 0o755);
+    const warned: string[] = [];
+    const server = await serve(
+      { AGENT_LOOKOUT_ANSWER_SOCKET: path.join(shared, "answer.sock") },
+      { warn: (line) => warned.push(line) },
+    );
+    expect(warned).toEqual([expect.stringContaining("Other users can open")]);
+    expect((await server.snapshot()).answering).toMatchObject({ state: "unavailable" });
+    const response = await server.answer("0".repeat(32), "allow");
+    expect(response.status).toBe(405);
+    expect(response.headers.allow).toBe("GET");
+  },
+);
+
+windowsTest(
+  "with an invalid named pipe there is nothing to answer, and a POST that passes the checks gets 405",
+  async () => {
+    const warned: string[] = [];
+    const server = await serve(
+      { AGENT_LOOKOUT_ANSWER_SOCKET: "C:\\temp\\not-a-pipe.sock" },
+      { warn: (line) => warned.push(line) },
+    );
+    expect(warned).toEqual([expect.stringContaining("AGENT_LOOKOUT_ANSWER_SOCKET")]);
+    expect((await server.snapshot()).answering).toMatchObject({ state: "unavailable" });
+    const response = await server.answer("0".repeat(32), "allow");
+    expect(response.status).toBe(405);
+    expect(response.headers.allow).toBe("GET");
+  },
+);
 
 const MINUTE = 60_000;
 
-/** The collector's clock, which the test moves ahead. */
+/** The collector's clock, which the test moves ahead or freezes briefly. */
 function clock() {
   let ahead = 0;
+  let frozenAt: number | null = null;
+  const current = () => frozenAt ?? Date.now() + ahead;
   return {
-    now: () => Date.now() + ahead,
+    now: current,
     forward(ms: number) {
-      ahead += ms;
+      if (frozenAt !== null) frozenAt += ms;
+      else ahead += ms;
+    },
+    freeze() {
+      frozenAt = current();
+    },
+    unfreeze() {
+      if (frozenAt !== null) {
+        ahead = frozenAt - Date.now();
+        frozenAt = null;
+      }
     },
   };
 }
@@ -403,15 +439,17 @@ describe("a second copy of Agent Lookout on the same socket", () => {
     await first.collector.answering.stop();
     await later();
     await later();
-    await expect(lstat(first.socketPath)).rejects.toThrow();
+    if (process.platform !== "win32") {
+      await expect(lstat(first.socketPath)).rejects.toThrow();
+    }
     expect(await hook(first.socketPath)).toEqual({ code: 0, stdout: "" });
   });
 
   /** Two copies on one socket path, with no collector around them, and one clock that only the test moves. */
   async function bareCopies() {
-    const folder = await tempDir();
-    const socketPath = path.join(folder, "answer.sock");
-    await chmod(folder, 0o700);
+    const isWindows = process.platform === "win32";
+    const socketPath = isWindows ? nextPipe() : path.join(await tempDir(), "answer.sock");
+    if (!isWindows) await chmod(path.dirname(socketPath), 0o700);
     const time = { at: 1_700_000_000_000 };
     const snapshot: SessionsSnapshot = { generatedAt: time.at, sources: [], sessions: [] };
     const copy = () =>
@@ -458,7 +496,7 @@ describe("a second copy of Agent Lookout on the same socket", () => {
     await vi.waitFor(() => expect(back.state()).toBe("on"));
   });
 
-  test("for any other problem it does not try again", async () => {
+  posixTest("for any other problem it does not try again", async () => {
     const { second, socketPath, time, poll } = await bareCopies();
     await writeFile(socketPath, "a file of the person's");
     await second.start();
@@ -476,7 +514,11 @@ describe("a second copy of Agent Lookout on the same socket", () => {
     second.observe(snapshot);
     await second.stop();
     expect(second.serve(snapshot).answering).toMatchObject({ state: "on" });
-    await expect(lstat(socketPath)).rejects.toThrow();
+    if (process.platform === "win32") {
+      expect(await hook(socketPath)).toEqual({ code: 0, stdout: "" });
+    } else {
+      await expect(lstat(socketPath)).rejects.toThrow();
+    }
   });
 });
 
@@ -821,8 +863,11 @@ describe("a wait whose request was answered is over at once, on every channel", 
     const server = await everyChannel("busy", [ALLOW_TESTS]);
     const open = hook(server.socketPath, "Bash", { command: "npm run build" });
     await vi.waitFor(() => expect(server.reads()).toBeGreaterThan(0), { timeout: 5_000 });
+    server.time.freeze();
+    server.time.forward(50);
     const asked = hook(server.socketPath, "Bash", { command: "npm test" });
     expect(await open).toEqual({ code: 0, stdout: "" });
+    server.time.unfreeze();
     await server.rewrite("waiting");
     await server.pollAgain();
     server.beat();

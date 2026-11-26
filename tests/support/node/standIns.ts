@@ -32,9 +32,13 @@ export async function startStandIn(options: { ignoreTerm?: boolean } = {}): Prom
     "setInterval(() => {}, 1000);",
     "process.stdout.write('ready\\n');",
   ].join(" ");
+  const isWindows = process.platform === "win32";
   const child: ChildProcess = spawn(process.execPath, ["-e", script], {
     stdio: ["ignore", "pipe", "ignore"],
-    env: { PATH: "/usr/bin:/bin" },
+    env: isWindows
+      ? { SystemRoot: process.env.SystemRoot ?? "C:\\Windows" }
+      : { PATH: "/usr/bin:/bin" },
+    windowsHide: true,
   });
   let done = false;
   const exited = new Promise<NodeJS.Signals | null>((resolve) => {
@@ -85,10 +89,18 @@ const CHAIN_SCRIPT = [
  * which is ended when the test that started it finishes.
  */
 export async function startStandInChain(): Promise<{ top: StandIn; middle: number; leaf: number }> {
+  const isWindows = process.platform === "win32";
   const child: ChildProcess = spawn(process.execPath, ["-e", CHAIN_SCRIPT], {
     stdio: ["ignore", "pipe", "ignore"],
-    env: { PATH: "/usr/bin:/bin", STAND_IN_DEPTH: "2", STAND_IN_SCRIPT: CHAIN_SCRIPT },
-    detached: true,
+    env: isWindows
+      ? {
+          SystemRoot: process.env.SystemRoot ?? "C:\\Windows",
+          STAND_IN_DEPTH: "2",
+          STAND_IN_SCRIPT: CHAIN_SCRIPT,
+        }
+      : { PATH: "/usr/bin:/bin", STAND_IN_DEPTH: "2", STAND_IN_SCRIPT: CHAIN_SCRIPT },
+    detached: !isWindows,
+    windowsHide: true,
   });
   let done = false;
   const exited = new Promise<NodeJS.Signals | null>((resolve) => {
@@ -101,7 +113,8 @@ export async function startStandInChain(): Promise<{ top: StandIn; middle: numbe
   onTestFinished(async () => {
     try {
       // The group the first one leads: the three of them, and nothing else.
-      process.kill(-top, "SIGKILL");
+      if (isWindows) child.kill("SIGKILL");
+      else process.kill(-top, "SIGKILL");
     } catch {
       // Already ended.
     }

@@ -1,3 +1,4 @@
+import { PLUGIN_ID, PLUGIN_MARKETPLACE } from "@core/answers/pluginInstall";
 import type { AnsweringStatus } from "@core/sessions/session";
 import { Command } from "@dashboard/components/ui/facts/Command";
 import { FactText } from "@dashboard/components/ui/facts/FactText";
@@ -9,8 +10,8 @@ function Install() {
   return (
     <div data-part='install' className='mt-3 flex flex-col gap-2'>
       <p className='text-body text-ink-secondary'>In Claude Code, run these two commands:</p>
-      <Command>/plugin marketplace add Olanetsoft/agent-lookout</Command>
-      <Command>/plugin install agent-lookout@agent-lookout</Command>
+      <Command>{`/plugin marketplace add ${PLUGIN_MARKETPLACE}`}</Command>
+      <Command>{`/plugin install ${PLUGIN_ID}`}</Command>
     </div>
   );
 }

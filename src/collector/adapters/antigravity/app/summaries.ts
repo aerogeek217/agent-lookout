@@ -2,8 +2,9 @@ import { execFile } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { isExecutableFile } from "../../../files/paths.ts";
+import { isExecutableFile, pathsOf } from "../../../files/paths.ts";
 import type { FileInfo, ReadOnlyIo } from "../../../files/readOnlyIo.ts";
+import { runWindowsSqlite, type RunWindowsSqlite } from "../../../sqlite/windowsSqlite.ts";
 import { conversationIdOfFolder } from "../shared/conversations.ts";
 
 /**
@@ -112,7 +113,7 @@ export function sqliteArguments(file: string): string[] {
  * `file:` addresses, of which the first that is an absolute path on this
  * machine, with no control character in it, is taken. Null for anything else.
  */
-export function folderOfUris(value: unknown): string | null {
+export function folderOfUris(value: unknown, platform: NodeJS.Platform = "linux"): string | null {
   if (typeof value !== "string" || value === "") return null;
   let uris: unknown;
   try {
@@ -121,16 +122,17 @@ export function folderOfUris(value: unknown): string | null {
     return null;
   }
   if (!Array.isArray(uris)) return null;
+  const paths = pathsOf(platform);
   for (const uri of uris) {
     if (typeof uri !== "string" || !uri.startsWith("file:")) continue;
     let folder: string;
     try {
-      folder = fileURLToPath(uri, { windows: false });
+      folder = fileURLToPath(uri, { windows: platform === "win32" });
     } catch {
       continue;
     }
     if (
-      path.posix.isAbsolute(folder) &&
+      paths.isAbsolute(folder) &&
       folder.length <= MAX_FOLDER_LENGTH &&
       !UNPRINTABLE.test(folder)
     ) {
@@ -145,7 +147,10 @@ export function folderOfUris(value: unknown): string | null {
  * printed. Null when it is not what that prints: a JSON array of rows, or
  * nothing at all for a table with no rows.
  */
-export function readFolders(stdout: string): Map<string, string> | null {
+export function readFolders(
+  stdout: string,
+  platform: NodeJS.Platform = "linux",
+): Map<string, string> | null {
   if (stdout.trim() === "") return new Map();
   let rows: unknown;
   try {
@@ -159,7 +164,7 @@ export function readFolders(stdout: string): Map<string, string> | null {
     if (typeof row !== "object" || row === null) continue;
     const { conversation_id: id, workspace_uris: uris } = row as Record<string, unknown>;
     const conversation = typeof id === "string" ? conversationIdOfFolder(id) : null;
-    const folder = folderOfUris(uris);
+    const folder = folderOfUris(uris, platform);
     if (conversation !== null && folder !== null) folders.set(conversation, folder);
   }
   return folders;
@@ -232,13 +237,12 @@ export async function findSqlite(
 /**
  * How the last read went:
  *
- * read            the folders were read
- * missing         the file is not there, or is not an ordinary file
- * no-sqlite       no `sqlite3` was found to read it
- * failed          `sqlite3` did not answer, or its answer could not be read
- * not-on-windows  nothing is read on Windows
+ * read       the folders were read
+ * missing    the file is not there, or is not an ordinary file
+ * no-sqlite  no `sqlite3` was found to read it
+ * failed     SQLite did not answer, or its answer could not be read
  */
-export type SummariesState = "read" | "missing" | "no-sqlite" | "failed" | "not-on-windows";
+export type SummariesState = "read" | "missing" | "no-sqlite" | "failed";
 
 export interface Summaries {
   state: SummariesState;
@@ -253,23 +257,46 @@ export interface SummariesReader {
 
 const NONE: ReadonlyMap<string, string> = new Map();
 
+function sameInfo(a: FileInfo | null, b: FileInfo | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a.ino === b.ino && a.size === b.size && a.mtimeMs === b.mtimeMs;
+}
+
+function toSummaries(answer: SqliteAnswer, platform: NodeJS.Platform): Summaries {
+  const folders = answer.ok ? readFolders(answer.stdout, platform) : null;
+  return folders === null ? { state: "failed", folders: NONE } : { state: "read", folders };
+}
+
 export function createSummariesReader(options: {
   home: string;
   io: ReadOnlyIo;
   platform: NodeJS.Platform;
   run?: RunSqlite;
+  runWindows?: RunWindowsSqlite;
   find?: () => Promise<string | null>;
 }): SummariesReader {
   const { io, platform } = options;
   const run = options.run ?? runSqlite;
+  const runWindows = options.runWindows ?? runWindowsSqlite;
   const find = options.find ?? (() => findSqlite());
-  // Read only on macOS and Linux, so the path is joined as there, whatever runs the code.
-  const file = path.posix.join(options.home, SUMMARIES_FILE);
-  /** The last read, with the file as it was then and when it was made. */
-  let last: (Summaries & { info: FileInfo; at: number }) | null = null;
+  const file =
+    platform === "win32"
+      ? path.join(options.home, SUMMARIES_FILE)
+      : path.posix.join(options.home, SUMMARIES_FILE);
+  /** The last read, with the file (and `-wal` on Windows) as it was then and when it was made. */
+  let last: (Summaries & { info: FileInfo; walInfo: FileInfo | null; at: number }) | null = null;
+
+  async function readWalInfo(): Promise<FileInfo | null> {
+    if (platform !== "win32") return null;
+    try {
+      const wal = await io.lstat(`${file}-wal`);
+      return wal.kind === "file" ? wal : null;
+    } catch {
+      return null;
+    }
+  }
 
   async function read(at: number): Promise<Summaries> {
-    if (platform === "win32") return { state: "not-on-windows", folders: NONE };
     let info: FileInfo;
     try {
       info = await io.lstat(file);
@@ -281,27 +308,28 @@ export function createSummariesReader(options: {
       last = null;
       return { state: "missing", folders: NONE };
     }
-    const unchanged =
-      last !== null &&
-      last.info.ino === info.ino &&
-      last.info.size === info.size &&
-      last.info.mtimeMs === info.mtimeMs;
+    const walInfo = await readWalInfo();
+    const unchanged = last !== null && sameInfo(last.info, info) && sameInfo(last.walInfo, walInfo);
     // A clock set back counts as time enough.
     const due = last === null || at - last.at < 0 || at - last.at >= RETRY_MS;
     if (last !== null && (last.state === "read" ? unchanged : !due)) {
       return { state: last.state, folders: last.folders };
     }
 
-    const binary = await find();
     let next: Summaries;
-    if (binary === null) {
-      next = { state: "no-sqlite", folders: NONE };
+    if (platform === "win32") {
+      next = toSummaries(
+        await runWindows({ file, query: SUMMARIES_QUERY, includeWal: true }),
+        platform,
+      );
     } else {
-      const answer = await run(binary, sqliteArguments(file));
-      const folders = answer.ok ? readFolders(answer.stdout) : null;
-      next = folders === null ? { state: "failed", folders: NONE } : { state: "read", folders };
+      const binary = await find();
+      next =
+        binary === null
+          ? { state: "no-sqlite", folders: NONE }
+          : toSummaries(await run(binary, sqliteArguments(file)), platform);
     }
-    last = { ...next, info, at };
+    last = { ...next, info, walInfo, at };
     return next;
   }
 

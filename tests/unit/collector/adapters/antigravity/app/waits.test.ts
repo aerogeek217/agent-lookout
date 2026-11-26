@@ -157,11 +157,41 @@ describe("whether a chat waits", () => {
     expect(sqlite.runs).toEqual([]);
   });
 
-  test("is never read on Windows", async () => {
-    const { sqlite, reader } = setUp("win32");
+  test("on Windows reads waits with runWindows, detects waiting and empty steps, and still skips when -wal is present", async () => {
+    const sqlite = standInSqlite();
+    let findCalled = 0;
+    const reader = createWaitReader({
+      platform: "win32",
+      run: sqlite.run,
+      runWindows: sqlite.runWindows,
+      find: async () => {
+        findCalled += 1;
+        return null;
+      },
+    });
     sqlite.step(A, { idx: 2, status: WAITING_STATUS });
-    expect(await reader.read(A, FILE_A, database(), false, NOW)).toEqual({ state: "not-read" });
-    expect(sqlite.runs).toEqual([]);
+    expect(await reader.read(A, FILE_A, database(), false, NOW)).toEqual({
+      state: "waiting",
+      since: Math.floor(NOW - 2 * SECOND + 0.5),
+    });
+    expect(findCalled).toBe(0);
+    expect(sqlite.windowsRuns).toHaveLength(1);
+    expect(sqlite.windowsRuns[0]).toMatchObject({
+      query: NEWEST_STEP_QUERY,
+      includeWal: false,
+    });
+
+    // When the newest step returns empty / cleared, report not-waiting.
+    sqlite.step(A, null);
+    expect(await reader.read(A, FILE_A, database({ mtimeMs: NOW }), false, NOW + SECOND)).toEqual({
+      state: "not-waiting",
+    });
+
+    // Presence of -wal still skips reading on Windows just as on POSIX.
+    expect(await reader.read(B, FILE_B, database(), true, NOW + SECOND)).toEqual({
+      state: "not-read",
+    });
+    expect(sqlite.windowsRuns).toHaveLength(2);
   });
 
   test("says so when no sqlite3 is found, or it fails, and tries again a minute later, changed or not", async () => {

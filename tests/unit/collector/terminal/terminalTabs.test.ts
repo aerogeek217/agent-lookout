@@ -218,4 +218,13 @@ describe("tabOfProcess", () => {
   test("a process `ps` did not list is in no tab", () => {
     expect(tabOf(inTab(TERMINAL_PATH, SESSION), 9999)).toBeUndefined();
   });
+
+  test("finds Windows Terminal and standalone shells when a Windows process has no POSIX tty", () => {
+    const rows: ProcessRow[] = [
+      [1000, 1, "??", "C:\\Program Files\\WindowsApps\\WT\\WindowsTerminal.exe"],
+      [1100, 1000, "??", "C:\\Program Files\\PowerShell\\7\\pwsh.exe"],
+      [SESSION, 1100, "??", "C:\\Users\\example\\.local\\bin\\claude.exe"],
+    ];
+    expect(tabOf(rows)).toEqual({ app: "Windows Terminal", tty: "", pid: 1000 });
+  });
 });

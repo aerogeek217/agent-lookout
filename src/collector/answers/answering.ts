@@ -23,6 +23,7 @@ import {
 import { ANOTHER_COPY, createHookSocket, type HookSocket } from "./hookSocket.ts";
 import { createRegistryStatus } from "./registryStatus.ts";
 import { createRuleAnswers } from "./ruleAnswers.ts";
+import { isWindowsNamedPipe } from "./windows/namedPipe.ts";
 
 /**
  * What became of an answer given in the host's own process, as the Mac app
@@ -103,6 +104,7 @@ export const TRY_AGAIN_MS = 10_000;
 
 /** A path with every link in its folders followed, as far as they are there. */
 function realPath(file: string): string {
+  if (isWindowsNamedPipe(file)) return file;
   try {
     return realpathSync(file);
   } catch {

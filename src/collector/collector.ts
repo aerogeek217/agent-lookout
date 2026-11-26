@@ -112,6 +112,7 @@ import { createZoneFollower } from "./settings/timeZone.ts";
 import { parentsIn, type ReadProcessTable } from "./processes/processTable.ts";
 import { createOsascriptRunner, type RunOsascript } from "./terminal/program.ts";
 import { createTabFinder } from "./terminal/tabFinder.ts";
+import { createWindowsFocusRunner, type RunWindowsFocus } from "./terminal/windows/focusWindow.ts";
 import { createPaneFinder } from "./tmux/paneFinder.ts";
 import { createTmuxRunner, tmuxInstalled, type RunTmux } from "./tmux/program.ts";
 import { createWaitLedger, ledgerEventStore, ledgerHistoryStore } from "./waits/waitLedger.ts";
@@ -190,6 +191,12 @@ export interface CollectorOptions {
    * `AGENT_LOOKOUT_TERMINAL_JUMP` is `off`. Tests pass one that runs nothing.
    */
   osascript?: RunOsascript;
+  /**
+   * What brings a Windows terminal window to the front when the dashboard asks.
+   * Defaults to running PowerShell SetForegroundWindow on Windows, unless
+   * `AGENT_LOOKOUT_TERMINAL_JUMP` is `off`. Tests pass a stand-in.
+   */
+  windowsFocus?: RunWindowsFocus;
   /**
    * What runs an editor's own command, VS Code's `code`, to bring forward the
    * window of a session in VS Code when the dashboard asks. Defaults to
@@ -416,13 +423,13 @@ export function createCollector(options: CollectorOptions): Collector {
   // forward.
   const tabs = createTabFinder({ env, readProcesses: options.readProcesses, now });
   const osascript = options.osascript ?? createOsascriptRunner({ env });
-  const editor = options.editor ?? createEditorRunner({ env });
+  const windowsFocus = options.windowsFocus ?? createWindowsFocusRunner({ env, platform });
+  const editor = options.editor ?? createEditorRunner({ env, platform });
   // What each Claude Code session is stopped by: the adapter finds it, and the
   // routes that stop sessions act on it. With AGENT_LOOKOUT_STOP off there are
-  // neither the targets nor the routes, and nor are there on Windows, which
-  // has neither the start times from `ps` that confirm a session's process
-  // nor the POSIX signals that stop it.
-  const stopsOn = !stopOff(env) && platform !== "win32";
+  // neither the targets nor the routes. On Windows only background jobs (`claude
+  // stop`) are offered; POSIX `SIGTERM` signals are never sent there.
+  const stopsOn = !stopOff(env);
   const stopTargets = stopsOn ? createStopTargets() : undefined;
   const notifications = createServerNotifications({
     notifier: options.notifier ?? createSystemNotifier({ platform }),
@@ -758,6 +765,7 @@ export function createCollector(options: CollectorOptions): Collector {
   const stopper = createStopper({
     env,
     now,
+    platform,
     readStarts: options.readProcessStarts,
     readParents: readProcesses && (async () => parentsIn(await readProcesses())),
     onCheck: () => stopTargets?.noteCheck(),
@@ -789,7 +797,7 @@ export function createCollector(options: CollectorOptions): Collector {
       now,
     }),
     pullRequests: () => pullRequests?.status() ?? pullRequestsOff,
-    jump: createJumpRoute({ poller, panes, run: tmux, tabs, osascript, editor, now }),
+    jump: createJumpRoute({ poller, panes, run: tmux, tabs, osascript, windowsFocus, editor, now }),
     // Only this computer's own adapters read what a session last said. A
     // session on another machine is answered as not read, and nothing is
     // asked of that machine.

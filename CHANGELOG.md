@@ -2,6 +2,20 @@
 
 Changes that a user of Agent Lookout would notice, newest first.
 
+## Unreleased
+
+### Added
+
+- Windows support for the browser dashboard (`npx agent-lookout` / `npm start`) across Claude Code, Antigravity desktop, and Codex:
+  - Read-only Windows process discovery via PowerShell `Get-CimInstance Win32_Process` (excluding `CommandLine`, cached briefly in memory) for Claude Code `procStart` UTC FILETIME verification, Antigravity desktop hub detection (`language_server.exe`), VS Code / terminal ancestor detection, and Stop safety checks.
+  - Ephemeral read-only SQLite snapshots in `os.tmpdir()` via `node:sqlite` (`PRAGMA query_only=ON; PRAGMA trusted_schema=OFF;`) on Windows so Antigravity desktop reads workspace folders and `needs-you` approval steps with zero writes to `~/.gemini/antigravity`.
+  - Windows Jump to VS Code / VS Code Insiders (`Code.exe --new-window`), Jump to Windows Terminal / PowerShell / Command Prompt host windows, PowerShell Resume commands (`Set-Location -LiteralPath`), Stop for Claude Code background jobs (`claude stop`), and server-side Windows Toast notifications via PowerShell `ToastNotificationManager`.
+  - Claude Code permission prompt answering and permission rules on Windows using per-user Windows named pipes (`\\.\pipe\agent-lookout-<hash>`, opened with user-only pipe DACLs) and `plugins/agent-lookout/hooks/ask-agent-lookout.ps1` (invoked automatically by `ask-agent-lookout.sh` on Windows).
+
+### Fixed
+
+- Opening files safely on Windows without following links (`noFollow.ts`) handles Node's zero `dev` field from `lstat` vs volume serial number from `fstat` without false `ESTALE` errors.
+
 ## 0.2.32 - 2026-11-25
 
 The Mac app installs only an update that is whole, keeps the one you have until the new one has run, and goes on watching while it looks for one. A failing check is no longer shown as passing when two runs of its workflow overlap, and a status file left by a killed agent does not come back.

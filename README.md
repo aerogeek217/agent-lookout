@@ -30,7 +30,7 @@ Then open http://127.0.0.1:4777. Your sessions appear within a few seconds.
 **To answer Claude Code's permission prompts from the page**, add the plugin in Claude Code. The Mac app adds it for you the first time it opens.
 
 ```text
-/plugin marketplace add Olanetsoft/agent-lookout
+/plugin marketplace add aerogeek217/agent-lookout
 /plugin install agent-lookout@agent-lookout
 ```
 

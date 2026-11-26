@@ -156,11 +156,12 @@ export const ANTIGRAVITY_APP_CAPABILITIES: SourceCapabilities = {
   "needs-you": {
     level: "partly",
     reason:
-      "While a chat waits for you to approve a step, read from its database with sqlite3, on macOS and Linux. What it asks is not shown.",
+      "While a chat waits for you to approve a step, read from its database with SQLite. What it asks is not shown.",
   },
   finished: {
     level: "partly",
-    reason: "Once ps shows the app is closed, on macOS. Not on Linux or Windows yet.",
+    reason:
+      "Once the app is shown closed (ps on macOS, Win32_Process on Windows). Not on Linux yet.",
   },
   failed: {
     level: "partly",
@@ -170,7 +171,7 @@ export const ANTIGRAVITY_APP_CAPABILITIES: SourceCapabilities = {
   names: {
     level: "partly",
     reason:
-      "The title Antigravity gives a chat, else its folder's name, else its ID. The folder comes from its list of chats, via sqlite3.",
+      "The title Antigravity gives a chat, else its folder's name, else its ID. The folder is read with SQLite.",
   },
   jump: {
     level: "no",

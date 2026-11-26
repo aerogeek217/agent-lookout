@@ -6,6 +6,11 @@ import {
   MAX_HOLD_MS,
   readAnswerSetup,
 } from "@collector/answers/answerSettings";
+import {
+  defaultNamedPipePath,
+  MAX_NAMED_PIPE_CHARS,
+  WINDOWS_PIPE_PREFIX,
+} from "@collector/answers/windows/namedPipe";
 
 const HOME = "/Users/example";
 
@@ -73,17 +78,70 @@ test("AGENT_LOOKOUT_ANSWER_WAIT is whole seconds from 5 to 540, and anything els
   expect(setup.problem).toContain("AGENT_LOOKOUT_ANSWER_WAIT");
 });
 
-test("it is not offered on Windows, and says why where the page shows it, not at every start", () => {
+test("on Windows it uses a per-user named pipe by default, accepts valid named pipes, and rejects bad values", () => {
   expect(readAnswerSetup({}, "C:\\Users\\example", "win32")).toEqual({
-    on: false,
-    socketPath: null,
+    on: true,
+    socketPath: defaultNamedPipePath("C:\\Users\\example"),
     holdMs: DEFAULT_HOLD_MS,
-    problem:
-      "Permission prompts are not answered from Agent Lookout on Windows: the plugin's hook is a POSIX sh script, and it reaches Agent Lookout through a Unix socket.",
-    quiet: true,
+    problem: null,
+    ownFolder: true,
   });
+
   // Turned off, it is simply off.
   expect(
     readAnswerSetup({ AGENT_LOOKOUT_ANSWER: "off" }, "C:\\Users\\example", "win32"),
   ).toMatchObject({ on: false, problem: null });
+
+  // Custom named pipe from AGENT_LOOKOUT_ANSWER_SOCKET.
+  expect(
+    readAnswerSetup(
+      { AGENT_LOOKOUT_ANSWER_SOCKET: "\\\\.\\PIPE\\custom-pipe_1.sock" },
+      "C:\\Users\\example",
+      "win32",
+    ),
+  ).toEqual({
+    on: true,
+    socketPath: "\\\\.\\pipe\\custom-pipe_1.sock",
+    holdMs: DEFAULT_HOLD_MS,
+    problem: null,
+    ownFolder: false,
+  });
+
+  // Invalid Windows pipe values are refused with a clear message naming AGENT_LOOKOUT_ANSWER_SOCKET.
+  for (const bad of [
+    "C:\\tmp\\answer.sock",
+    "\\\\.\\pipe\\nested\\pipe",
+    `${WINDOWS_PIPE_PREFIX}${"a".repeat(MAX_NAMED_PIPE_CHARS)}`,
+  ]) {
+    const setup = readAnswerSetup(
+      { AGENT_LOOKOUT_ANSWER_SOCKET: bad },
+      "C:\\Users\\example",
+      "win32",
+    );
+    expect(setup.on, bad).toBe(false);
+    expect(setup.problem, bad).toContain("AGENT_LOOKOUT_ANSWER_SOCKET");
+  }
+
+  // Separate Claude home still requires an explicit named pipe, just as on macOS/Linux.
+  const separateHome = { AGENT_LOOKOUT_CLAUDE_HOME: "C:\\temp\\claude-home" };
+  expect(readAnswerSetup(separateHome, "C:\\Users\\example", "win32")).toMatchObject({
+    on: false,
+    quiet: true,
+  });
+  expect(
+    readAnswerSetup(
+      { ...separateHome, AGENT_LOOKOUT_ANSWER_SOCKET: "\\\\.\\pipe\\custom-pipe" },
+      "C:\\Users\\example",
+      "win32",
+    ).on,
+  ).toBe(true);
+
+  // Invalid wait time turns answering off on Windows too.
+  const badWait = readAnswerSetup(
+    { AGENT_LOOKOUT_ANSWER_WAIT: "ten" },
+    "C:\\Users\\example",
+    "win32",
+  );
+  expect(badWait.on).toBe(false);
+  expect(badWait.problem).toContain("AGENT_LOOKOUT_ANSWER_WAIT");
 });

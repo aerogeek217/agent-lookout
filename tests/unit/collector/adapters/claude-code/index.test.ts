@@ -523,26 +523,72 @@ describe("Stop", () => {
     await adapter.poll();
     expect(runs).toBe(2);
   });
-  test("on Windows no session is offered Stop, whatever it is handed, and the source says why", async () => {
+  test("on Windows interactive sessions get no Stop, background jobs still get Stop, and AGENT_LOOKOUT_STOP=off disables it", async () => {
     const stops = createStopTargets();
     let asked = false;
     stops.onAskFeedSoon(() => {
       asked = true;
     });
+    const winBgFile = "5001.json";
+    const winRegistry: RegistryIo = {
+      readdir: async () => [winBgFile, `${pids.busy}.json`],
+      readFile: async (file) =>
+        path.win32.basename(file) === winBgFile
+          ? registryFile({
+              pid: 5001,
+              sessionId: ids.background,
+              name: "nightly-report",
+              kind: "bg",
+              entrypoint: "sdk-cli",
+              startedAt: now,
+            })
+          : registryFiles[`${pids.busy}.json`],
+    };
     const adapter = adapterFor("C:\\Users\\example\\elsewhere", {
-      registryIo,
+      registryIo: winRegistry,
       stops,
       homeDir: "C:\\Users\\example",
       platform: "win32",
+      run: prints(
+        JSON.stringify([
+          { pid: pids.busy, sessionId: ids.busy, status: "busy" },
+          { pid: 5001, sessionId: ids.background, id: "7c5dcf5d", status: "working" },
+        ]),
+      ),
     });
     const { sessions } = await adapter.poll();
 
-    expect(sessions.length).toBeGreaterThan(0);
-    expect(sessions.filter((session) => session.stop !== undefined)).toEqual([]);
+    expect(sessions.find((s) => s.id === `claude-code:${ids.busy}`)).not.toHaveProperty("stop");
+    expect(sessions.find((s) => s.id === `claude-code:${ids.background}`)?.stop).toMatchObject({
+      how: "background",
+    });
     expect(stops.targetOf(`claude-code:${ids.busy}`)).toBeUndefined();
-    expect(asked).toBe(false);
+    expect(stops.targetOf(`claude-code:${ids.background}`)).toMatchObject({
+      how: "background",
+      jobId: "7c5dcf5d",
+    });
+    stops.askFeedSoon();
+    expect(asked).toBe(true);
     expect(adapter.capabilities).toBe(CLAUDE_CODE_WINDOWS_CAPABILITIES);
-    expect(adapter.capabilities?.stop.level).toBe("no");
+    expect(adapter.capabilities?.stop.level).toBe("partly");
+
+    const disabled = adapterFor("C:\\Users\\example\\elsewhere", {
+      registryIo: winRegistry,
+      stops: createStopTargets(),
+      homeDir: "C:\\Users\\example",
+      platform: "win32",
+      env: {
+        AGENT_LOOKOUT_CLAUDE_HOME: "C:\\Users\\example\\elsewhere",
+        AGENT_LOOKOUT_CLAUDE_BIN: "C:\\tools\\claude.exe",
+        AGENT_LOOKOUT_STOP: "off",
+      },
+    });
+    const offResult = await disabled.poll();
+    expect(offResult.sessions.filter((s) => s.stop !== undefined)).toEqual([]);
+    expect(disabled.capabilities?.stop).toEqual({
+      level: "no",
+      reason: "AGENT_LOOKOUT_STOP is off, so no session is stopped from Agent Lookout.",
+    });
   });
 });
 
@@ -658,13 +704,14 @@ describe("what Sources says of ps", () => {
     });
   });
 
-  test("on Windows, which has no ps, it says signal 0 alone, whatever it is handed", async () => {
-    const signalOnly = [{ label: "Process check", value: "signal 0 alone, every 2 seconds" }];
-
-    expect(await processRows(adapterOn("win32"))).toEqual(signalOnly);
-    expect(await processRows(adapterOn("win32", noSessions))).toEqual(signalOnly);
-    expect(await processRows(adapterOn("win32", { pollIntervalMs: 1_000 }))).toEqual([
-      { label: "Process check", value: "signal 0 alone, every second" },
+  test("on Windows, uses Win32_Process CreationDate instead of ps", async () => {
+    expect(await processRows(adapterOn("win32"))).toEqual([
+      { label: "Process check", value: "Win32_Process CreationDate" },
+      { label: "Process check run", value: PROCESS_CHECK_RUN },
+    ]);
+    expect(await processRows(adapterOn("win32", noSessions))).toEqual([
+      { label: "Process check", value: "Win32_Process CreationDate" },
+      { label: "Process check run", value: "not run" },
     ]);
 
     const { health } = await adapterOn("win32").poll();

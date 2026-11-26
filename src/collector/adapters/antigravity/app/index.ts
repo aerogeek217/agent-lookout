@@ -83,9 +83,9 @@ export const WRITING_MS = 10_000;
 export const BASIS = "files";
 
 /**
- * The way it reads while `ps` cannot say whether the app runs: on Linux and
- * Windows, or when `ps` fails. No chat is shown as finished then, so the poll
- * is named apart, as the CLI's is.
+ * The way it reads while processes cannot say whether the app runs: on Linux,
+ * or when checking processes fails. No chat is shown as finished then, so the
+ * poll is named apart, as the CLI's is.
  */
 export const BASIS_WITHOUT_PROCESSES = "files-without-processes";
 
@@ -109,29 +109,26 @@ export const NEEDS_YOU_NOTE =
 export const UNCHECKED_NOTE =
   "This was built from the layout of Antigravity 2.0's files on one Mac, and not yet checked against a chat that fails, so a status can be wrong.";
 
-/** Said instead on Windows, where nothing is read for it. */
-export const WINDOWS_NEEDS_YOU_NOTE =
-  "On Windows a chat that waits for you to approve a step shows as working or idle: Agent Lookout reads whether a chat waits only on macOS and Linux.";
-
 /** Said when a chat's last step is one this adapter does not know, or none could be read. */
 export const UNKNOWN_STEP_NOTE =
   "Some chats end with a step Agent Lookout does not know, perhaps from a newer Antigravity, so they show as unknown.";
 
 /**
  * What an Antigravity 2.0 chat can show, from the files this adapter reads,
- * `ps` and `sqlite3`. See docs/adapters/antigravity.md for each.
+ * processes and SQLite. See docs/adapters/antigravity.md for each.
  *
  * - Working and idle are the transcript's last step, as for the CLI
  *   (`antigravityMapping.ts`), and a chat stays working while its files are
  *   written, since its transcript holds only the steps that are done.
  * - Needs you is a chat whose newest step waits for approval, from its
- *   database, read with `sqlite3` (`waits.ts`). What it asks is not read.
- * - Finished is every chat once the app's hub is not running, which needs
- *   `ps` and is known only on macOS.
+ *   database, read with `sqlite3` or `node:sqlite` (`waits.ts`). What it asks
+ *   is not read.
+ * - Finished is every chat once the app's hub is not running, which uses `ps`
+ *   on macOS and `Win32_Process` on Windows.
  * - Failed is an error Antigravity records as a step of its own, or a reply
  *   that failed.
  * - The name is the title Antigravity gives a chat, and the folder the one its
- *   list of chats names, read with `sqlite3`.
+ *   list of chats names, read with `sqlite3` or `node:sqlite`.
  * - No Jump, Stop or Answer.
  * - Quiet for is the newest modified time of the chat's files.
  * - Tokens are the counts of the newest reply, from the transcript, as for
@@ -142,11 +139,12 @@ export const ANTIGRAVITY_APP_CAPABILITIES: SourceCapabilities = {
   "needs-you": {
     level: "partly",
     reason:
-      "While a chat waits for you to approve a step, read from its database with sqlite3, on macOS and Linux. What it asks is not shown.",
+      "While a chat waits for you to approve a step, read from its database with SQLite. What it asks is not shown.",
   },
   finished: {
     level: "partly",
-    reason: "Once ps shows the app is closed, on macOS. Not on Linux or Windows yet.",
+    reason:
+      "Once the app is shown closed (ps on macOS, Win32_Process on Windows). Not on Linux yet.",
   },
   failed: {
     level: "partly",
@@ -156,7 +154,7 @@ export const ANTIGRAVITY_APP_CAPABILITIES: SourceCapabilities = {
   names: {
     level: "partly",
     reason:
-      "The title Antigravity gives a chat, else its folder's name, else its ID. The folder comes from its list of chats, via sqlite3.",
+      "The title Antigravity gives a chat, else its folder's name, else its ID. The folder is read with SQLite.",
   },
   jump: {
     level: "no",
@@ -223,6 +221,16 @@ type HomeFrom = "agent-lookout" | "default";
 /** Whether a chat's files were written in the last few seconds: `WRITING_MS` either way, for a clock a little off. */
 export function writtenJustNow(lastWriteAt: number | null, now: number): boolean {
   return lastWriteAt !== null && Math.abs(now - lastWriteAt) < WRITING_MS;
+}
+
+function hubReadUnavailable(platform: NodeJS.Platform, system: string): string {
+  if (platform === "darwin") {
+    return "ps could not be run to tell whether Antigravity is open, so no chat is shown as finished";
+  }
+  if (platform === "win32") {
+    return "Windows processes could not be read to tell whether Antigravity is open, so no chat is shown as finished";
+  }
+  return `On ${system} Agent Lookout cannot tell yet whether Antigravity is open, so no chat is shown as finished`;
 }
 
 /**
@@ -320,23 +328,26 @@ export function createAntigravityAppAdapter(
   let listedFiles: ReadonlyMap<string, string> = new Map();
 
   const system = platform === "win32" ? "Windows" : platform === "linux" ? "Linux" : "this system";
+  const sqliteTool = platform === "win32" ? "node:sqlite" : "sqlite3";
+  const command =
+    platform === "win32" ? "Win32_Process ExecutablePath" : `ps ${HUB_TABLE_ARGS.join(" ")}`;
   const commandRun =
-    platform === "darwin" ? `${every(processCheckMs)} at most` : `not run on ${system}`;
-  const foldersRead =
-    platform === "win32" ? "not on Windows" : "with sqlite3, when the file changes";
-  const waitsRead =
-    platform === "win32" ? "not on Windows" : "with sqlite3, when a chat's database changes";
+    platform === "darwin" || platform === "win32"
+      ? `${every(processCheckMs)} at most`
+      : `not run on ${system}`;
+  const foldersRead = `with ${sqliteTool}, when the file changes`;
+  const waitsRead = `with ${sqliteTool}, when a chat's database changes`;
   /** What Sources says of the last-message read: when it reads the end of a transcript, or Off. */
   const lastMessageRead =
     lastMessagesOff === null ? "end of a chat's transcript, while its details are open" : "Off";
   /** What the card always says, after how it reads. */
-  const alwaysNotes = `${platform === "win32" ? WINDOWS_NEEDS_YOU_NOTE : NEEDS_YOU_NOTE} ${UNCHECKED_NOTE}`;
+  const alwaysNotes = `${NEEDS_YOU_NOTE} ${UNCHECKED_NOTE}`;
 
   function watching(read: string): SourceFact[] {
     return [
       { label: "Conversations folder", value: brainName },
       { label: "Read", value: read },
-      { label: "Command", value: `ps ${HUB_TABLE_ARGS.join(" ")}` },
+      { label: "Command", value: command },
       { label: "Command run", value: commandRun },
       { label: "Folders file", value: summariesName },
       { label: "Folders read", value: foldersRead },
@@ -418,7 +429,7 @@ export function createAntigravityAppAdapter(
       return ` No sqlite3 program was found to read each chat's folder from ${summariesName}, or whether it waits for you, so chats show without one and never as needing you.`;
     }
     if (state === "failed") {
-      return ` sqlite3 could not read each chat's folder from ${summariesName}, so chats show without one.`;
+      return ` ${sqliteTool} could not read each chat's folder from ${summariesName}, so chats show without one.`;
     }
     return "";
   }
@@ -435,8 +446,7 @@ export function createAntigravityAppAdapter(
         " No sqlite3 program was found to read whether a chat waits for you, so none shows as needing you.";
     }
     if (failed) {
-      note +=
-        " sqlite3 could not read whether some chats wait for you, so they show as working or idle.";
+      note += ` ${sqliteTool} could not read whether some chats wait for you, so they show as working or idle.`;
     }
     return note;
   }
@@ -562,12 +572,9 @@ export function createAntigravityAppAdapter(
     let detail = `Sessions are read from the transcripts Antigravity keeps in ${brainName}. ${alwaysNotes}`;
     let basis = BASIS;
     if (answer !== null && !answer.ok) {
-      detail +=
-        platform === "darwin"
-          ? " ps could not be run to tell whether Antigravity is open, so no chat is shown as finished"
-          : ` On ${system} Agent Lookout cannot tell yet whether Antigravity is open, so no chat is shown as finished`;
+      detail += ` ${hubReadUnavailable(platform, system)}`;
       // A chat left waiting goes on needing you only where waits are read.
-      const waitsKnown = platform !== "win32" && !waitNoSqlite && read?.state !== "no-sqlite";
+      const waitsKnown = !waitNoSqlite && read?.state !== "no-sqlite";
       detail += waitsKnown
         ? ", and one left waiting when the app quit still shows as needing you, for up to a day."
         : ".";

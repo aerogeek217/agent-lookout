@@ -536,28 +536,43 @@ posixOnly("what POST /api/sessions/stop refuses", () => {
 });
 
 describe("on Windows", () => {
-  test("no session can be stopped, there is no route, and the source says why", async () => {
-    const server = await serve({}, {}, { platform: "win32" });
-    const response = await server.stop();
-    expect(response.status).toBe(405);
-    expect(response.headers.allow).toBe("GET");
-    const cleanUp = await request(server.port, "/api/sessions/clean-up", {
+  test("Stop is enabled for background jobs only, refuses interactive sessions, and honors AGENT_LOOKOUT_STOP=off", async () => {
+    const fileTime = "134401891606606988";
+    const server = await serve(
+      { [`${process.pid}.json`]: entryFor({ pid: process.pid, procStart: fileTime }) },
+      { AGENT_LOOKOUT_CLAUDE_FEED: "off" },
+      {
+        platform: "win32",
+        readProcessStarts: async (pids) => new Map(pids.map((pid) => [pid, fileTime])),
+      },
+    );
+
+    const { sources, sessions } = (
+      await request(server.port, "/api/sessions")
+    ).json<SessionsSnapshot>();
+    const interactive = sessions.find((s) => s.id === `claude-code:${ids.busy}`);
+    expect(interactive).toBeDefined();
+    expect(interactive).not.toHaveProperty("stop");
+    expect((await server.stop(`claude-code:${ids.busy}`)).status).toBe(409);
+
+    const claude = sources.find((source) => source.id === "claude-code");
+    expect(claude?.capabilities?.stop).toEqual({
+      level: "partly",
+      reason:
+        "Background jobs only (via claude stop). Windows has no POSIX signal to stop interactive terminal or editor sessions gracefully.",
+    });
+
+    const offServer = await serve({}, { AGENT_LOOKOUT_STOP: "off" }, { platform: "win32" });
+    expect((await offServer.stop()).status).toBe(405);
+    const cleanUp = await request(offServer.port, "/api/sessions/clean-up", {
       method: "POST",
       body: JSON.stringify({ sessionIds: [`claude-code:${ids.busy}`] }),
       headers: {
-        Origin: `http://localhost:${server.port}`,
+        Origin: `http://localhost:${offServer.port}`,
         "Content-Type": "application/json",
         "X-Agent-Lookout-Action": "clean-up",
       },
     });
     expect(cleanUp.status).toBe(405);
-
-    const { sources } = (await request(server.port, "/api/sessions")).json<SessionsSnapshot>();
-    const claude = sources.find((source) => source.id === "claude-code");
-    expect(claude?.capabilities?.stop).toEqual({
-      level: "no",
-      reason:
-        "Not on Windows, where there is no ps to confirm a session's process by its start time, and no POSIX signal to stop it.",
-    });
   });
 });

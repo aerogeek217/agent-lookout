@@ -107,9 +107,10 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # The unit, integration and component tests on Windows. A test of something
-  # Windows does not have, such as a POSIX sh script, a Unix socket, ps, tmux,
-  # osascript or a POSIX signal, is skipped there and says why.
+  # The unit, integration and component tests on Windows. Tests of strictly
+  # POSIX features that Windows does not have (such as Unix socket file modes,
+  # POSIX sh/curl hooks, tmux, osascript, and interactive SIGTERM signals) are
+  # skipped there and say why.
   test-windows:
     name: test (Windows)
     runs-on: windows-latest

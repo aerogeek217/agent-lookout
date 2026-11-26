@@ -13,7 +13,6 @@ import {
   RECHECK_MS,
   UNCHECKED_NOTE,
   UNKNOWN_STEP_NOTE,
-  WINDOWS_NEEDS_YOU_NOTE,
   WRITING_MS,
   writtenJustNow,
 } from "@collector/adapters/antigravity/app/index";
@@ -408,22 +407,25 @@ describe("with Antigravity 2.0's folder there", () => {
     expect(hub.asked()).toBe(2);
   });
 
-  test("when ps cannot say, as on Linux and Windows, none is finished, and the poll is named apart", async () => {
-    for (const [platform, sentence, run] of [
+  test("when processes cannot say, as on Linux or when a check fails, none is finished, and the poll is named apart", async () => {
+    for (const [platform, sentence, run, command] of [
       [
         "darwin",
         "ps could not be run to tell whether Antigravity is open, so no chat is shown as finished, and one left waiting when the app quit still shows as needing you, for up to a day.",
         "every 10 seconds at most",
+        "ps -A -o comm=",
       ],
       [
         "linux",
         "On Linux Agent Lookout cannot tell yet whether Antigravity is open, so no chat is shown as finished, and one left waiting when the app quit still shows as needing you, for up to a day.",
         "not run on Linux",
+        "ps -A -o comm=",
       ],
       [
         "win32",
-        "On Windows Agent Lookout cannot tell yet whether Antigravity is open, so no chat is shown as finished.",
-        "not run on Windows",
+        "Windows processes could not be read to tell whether Antigravity is open, so no chat is shown as finished, and one left waiting when the app quit still shows as needing you, for up to a day.",
+        "every 10 seconds at most",
+        "Win32_Process ExecutablePath",
       ],
     ] as const) {
       const { files, hub, sqlite } = setUp();
@@ -432,6 +434,7 @@ describe("with Antigravity 2.0's folder there", () => {
       const result = await adapter.poll();
       expect(result.basis, platform).toBe(BASIS_WITHOUT_PROCESSES);
       expect(result.health.detail, platform).toContain(sentence);
+      expect(result.health.watching, platform).toContainEqual({ label: "Command", value: command });
       expect(result.health.watching, platform).toContainEqual({ label: "Command run", value: run });
       expect(statuses(result.sessions), platform).toEqual({
         [WORKING]: "working",
@@ -637,25 +640,56 @@ describe("names and folders", () => {
     expect(sqlite.runs).toEqual([]);
   });
 
-  test("on Windows neither the list nor a chat's database is read, and the card says so", async () => {
+  test("on Windows reads folders and waits with node:sqlite, reports Win32_Process facts, and notes SQLite errors", async () => {
     const { files, hub, sqlite } = setUp();
-    hub.fail();
+    sqlite.set([
+      {
+        conversation_id: IDLE,
+        workspace_uris: JSON.stringify(["file:///C:/Users/example/code/demo-project"]),
+      },
+    ]);
     files.write(databasePath(APP_HOME, IDLE), "SQLite format 3\u0000", { mtimeMs: NOW - MINUTE });
     sqlite.step(IDLE, { idx: 2, status: WAITING_STATUS });
-    const result = await antigravityAppAdapterFor(files, hub, sqlite, {
-      platform: "win32",
-    }).poll();
+    const adapter = antigravityAppAdapterFor(files, hub, sqlite, { platform: "win32" });
+    const result = await adapter.poll();
+
+    expect(result.health.watching).toContainEqual({
+      label: "Command",
+      value: "Win32_Process ExecutablePath",
+    });
     expect(result.health.watching).toContainEqual({
       label: "Folders read",
-      value: "not on Windows",
+      value: "with node:sqlite, when the file changes",
     });
-    expect(result.health.watching).toContainEqual({ label: "Waits read", value: "not on Windows" });
-    // The card never says there what is not so there.
-    expect(result.health.detail).toContain(WINDOWS_NEEDS_YOU_NOTE);
-    expect(result.health.detail).not.toContain(NEEDS_YOU_NOTE);
-    expect(result.health.detail).not.toContain("still shows as needing you");
-    expect(statuses(result.sessions)[IDLE]).toBe("idle");
-    expect(sqlite.runs).toEqual([]);
+    expect(result.health.watching).toContainEqual({
+      label: "Waits read",
+      value: "with node:sqlite, when a chat's database changes",
+    });
+    expect(result.health.detail).toContain(NEEDS_YOU_NOTE);
+    expect(statuses(result.sessions)[IDLE]).toBe("needs-you");
+    expect(result.sessions.find((session) => session.id.endsWith(IDLE))).toMatchObject({
+      cwd: "C:\\Users\\example\\code\\demo-project",
+      project: "demo-project",
+    });
+    expect(sqlite.windowsRuns.length).toBeGreaterThanOrEqual(2);
+
+    const failSetup = setUp();
+    failSetup.sqlite.fail();
+    failSetup.files.write(databasePath(APP_HOME, IDLE), "SQLite format 3\u0000", {
+      mtimeMs: NOW - MINUTE,
+    });
+    const failedResult = await antigravityAppAdapterFor(
+      failSetup.files,
+      failSetup.hub,
+      failSetup.sqlite,
+      {
+        platform: "win32",
+      },
+    ).poll();
+    expect(failedResult.health.detail).toContain("node:sqlite could not read each chat's folder");
+    expect(failedResult.health.detail).toContain(
+      "node:sqlite could not read whether some chats wait",
+    );
   });
 });
 

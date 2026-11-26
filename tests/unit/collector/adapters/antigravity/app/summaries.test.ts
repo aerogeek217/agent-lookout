@@ -274,11 +274,60 @@ describe("createSummariesReader", () => {
     expect(await reader.read(NOW)).toEqual({ state: "failed", folders: new Map() });
   });
 
-  test("on Windows looks at nothing and runs nothing", async () => {
-    const { files, sqlite, reader } = setUp("win32");
-    expect(await reader.read(NOW)).toEqual({ state: "not-on-windows", folders: new Map() });
-    expect(files.calls).toEqual([]);
-    expect(sqlite.runs).toEqual([]);
+  test("on Windows parses Windows file URIs, reads with node:sqlite + WAL, and re-reads when -wal changes", async () => {
+    const files = memoryFiles(() => NOW);
+    const winFolder = "c:\\Users\\example\\code\\demo-project";
+    files.write(FILE, "SQLite format 3\u0000", { mtimeMs: NOW - 60_000 });
+    files.write(`${FILE}-wal`, "wal-v1", { mtimeMs: NOW - 60_000 });
+    const sqlite = standInSqlite([
+      {
+        conversation_id: A,
+        workspace_uris: JSON.stringify(["file:///c:/Users/example/code/demo-project"]),
+      },
+    ]);
+    let findCalled = 0;
+    const reader = createSummariesReader({
+      home: APP_HOME,
+      io: files.io,
+      platform: "win32",
+      run: sqlite.run,
+      runWindows: sqlite.runWindows,
+      find: async () => {
+        findCalled += 1;
+        return null;
+      },
+    });
+
+    const first = await reader.read(NOW);
+    expect(first.state).toBe("read");
+    expect(first.folders.get(A)).toBe(winFolder);
+    expect(findCalled).toBe(0);
+    expect(sqlite.windowsRuns).toHaveLength(1);
+    expect(sqlite.windowsRuns[0]?.includeWal).toBe(true);
+    expect(sqlite.windowsRuns[0]?.query).toBe(SUMMARIES_QUERY);
+
+    // Unchanged db and unchanged -wal reuses cache.
+    expect((await reader.read(NOW + 2_000)).state).toBe("read");
+    expect(sqlite.windowsRuns).toHaveLength(1);
+
+    // Changing only -wal invalidates cache even while .db itself stays unchanged.
+    sqlite.set([
+      { conversation_id: A, workspace_uris: JSON.stringify(["file:///D:/work/my%20app"]) },
+    ]);
+    files.rewrite(`${FILE}-wal`, "wal-v2-more", { mtimeMs: NOW + 4_000 });
+    const second = await reader.read(NOW + 4_000);
+    expect(second.folders.get(A)).toBe("D:\\work\\my app");
+    expect(sqlite.windowsRuns).toHaveLength(2);
+  });
+
+  test("folderOfUris on win32 handles drive letters, lowercase schemes, encoded characters, and drops POSIX file URIs", () => {
+    expect(folderOfUris(JSON.stringify(["file:///C:/Users/example/code/demo"]), "win32")).toBe(
+      "C:\\Users\\example\\code\\demo",
+    );
+    expect(folderOfUris(JSON.stringify(["file:///c%3A/Users/example/demo%20app"]), "win32")).toBe(
+      "c:\\Users\\example\\demo app",
+    );
+    expect(folderOfUris(JSON.stringify(["file:///Users/example/code/demo"]), "win32")).toBeNull();
   });
 
   test("never throws", async () => {

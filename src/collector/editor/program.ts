@@ -107,6 +107,6 @@ export function createEditorRunner(options: {
   platform?: NodeJS.Platform;
 }): RunEditor {
   const platform = options.platform ?? process.platform;
-  const off = editorJumpOff(options.env) || platform !== "darwin";
+  const off = editorJumpOff(options.env) || (platform !== "darwin" && platform !== "win32");
   return async (program, args) => (off ? NOT_RUN : runEditor(program, args, { env: options.env }));
 }

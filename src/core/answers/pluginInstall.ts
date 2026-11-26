@@ -11,7 +11,7 @@
 export const PLUGIN_ID = "agent-lookout@agent-lookout";
 
 /** The marketplace the plugin comes from: this repository on GitHub. */
-export const PLUGIN_MARKETPLACE = "Olanetsoft/agent-lookout";
+export const PLUGIN_MARKETPLACE = "aerogeek217/agent-lookout";
 
 /** Lists the plugins Claude Code has installed. The app keeps only whether one line names `PLUGIN_ID`. */
 export const PLUGIN_LIST_ARGS = ["plugin", "list"] as const;

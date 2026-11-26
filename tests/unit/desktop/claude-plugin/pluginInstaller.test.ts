@@ -20,7 +20,7 @@ import type {
 const NOW = 1_767_600_000_000;
 const CLAUDE = "/Users/example/.local/bin/claude";
 const LIST = ["plugin", "list"];
-const ADD = ["plugin", "marketplace", "add", "Olanetsoft/agent-lookout"];
+const ADD = ["plugin", "marketplace", "add", "aerogeek217/agent-lookout"];
 const INSTALL = ["plugin", "install", "agent-lookout@agent-lookout"];
 
 /** A stand-in's list of installed plugins: each id on a line, with lines about it under it. */
@@ -162,6 +162,9 @@ describe("installRefusal", () => {
     expect(installRefusal(base)).toBeNull();
     expect(installRefusal({ ...base, env: { AGENT_LOOKOUT_PLUGIN_INSTALL: "on" } })).toBeNull();
     expect(installRefusal({ ...base, env: { AGENT_LOOKOUT_PLUGIN_INSTALL: "yes" } })).toBeNull();
+    expect(
+      installRefusal({ ...base, homeDir: "C:\\Users\\example", platform: "win32" }),
+    ).toBeNull();
   });
 
   test("a development run never does, whatever else is set", () => {
@@ -192,7 +195,22 @@ describe("installRefusal", () => {
 
   test.each<[string, Partial<typeof base> & { env?: NodeJS.ProcessEnv }]>([
     ["answering is off", { env: { AGENT_LOOKOUT_ANSWER: "off" } }],
-    ["on Windows, where nothing is answered", { platform: "win32" as never }],
+    [
+      "answering is off on Windows",
+      {
+        homeDir: "C:\\Users\\example",
+        platform: "win32" as never,
+        env: { AGENT_LOOKOUT_ANSWER: "off" },
+      },
+    ],
+    [
+      "an invalid Windows named pipe is set",
+      {
+        homeDir: "C:\\Users\\example",
+        platform: "win32" as never,
+        env: { AGENT_LOOKOUT_ANSWER_SOCKET: "C:\\temp\\not-a-pipe.sock" },
+      },
+    ],
     [
       "a folder of Claude Code's own without a socket",
       { env: { AGENT_LOOKOUT_CLAUDE_HOME: "/x" } },
@@ -301,7 +319,7 @@ describe("the one-time install", () => {
       "marketplace",
       "marketplace",
       [LIST, ADD],
-      "claude plugin marketplace add Olanetsoft/agent-lookout stopped with exit code 1",
+      "claude plugin marketplace add aerogeek217/agent-lookout stopped with exit code 1",
     ],
     [
       "install",
@@ -525,7 +543,14 @@ describe("the one-time install", () => {
 
   test.each<[string, Partial<PluginInstallerOptions>]>([
     ["answering is off", { env: { AGENT_LOOKOUT_ANSWER: "off" } }],
-    ["on Windows", { platform: "win32" }],
+    [
+      "on Windows with an invalid named pipe",
+      {
+        platform: "win32",
+        homeDir: "C:\\Users\\example",
+        env: { AGENT_LOOKOUT_ANSWER_SOCKET: "C:\\temp\\not-a-pipe.sock" },
+      },
+    ],
     ["claude is not run", { env: { AGENT_LOOKOUT_CLAUDE_FEED: "off" } }],
     [
       "a folder of Claude Code's own is named alone",

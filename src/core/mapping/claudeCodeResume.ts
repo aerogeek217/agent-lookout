@@ -26,6 +26,18 @@ const SESSION_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
  */
 const UNSAFE_IN_COMMAND = /[\p{Cc}\\\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/u;
 
+const WINDOWS_DRIVE_PATH = /^[A-Za-z]:\\/;
+
+/**
+ * What a Windows folder may not hold for a PowerShell command to be built for it:
+ * control chars, line/paragraph separators, bidi marks, and Unicode curly
+ * single quotes (`\u2018-\u201b`), which PowerShell treats as single-quote
+ * terminators. Backslashes and ASCII single quotes are safe inside PowerShell
+ * single-quoted strings when `'` is doubled to `''`.
+ */
+const UNSAFE_IN_WINDOWS_COMMAND =
+  /[\p{Cc}\u061c\u200e\u200f\u2018-\u201b\u2028\u2029\u202a-\u202e\u2066-\u2069]/u;
+
 /** The prefix of a Claude Code session's id, before Claude Code's own ID. */
 const CLAUDE_CODE_PREFIX = "claude-code:";
 
@@ -40,17 +52,30 @@ export function shellQuoted(text: string): string {
 }
 
 /**
- * `cd '<folder>' && claude --resume <ID>`, or null when no command can be
- * given for certain: the ID is not a UUID in its usual form, or the folder is
- * not known, is not an absolute path, or holds a character listed above. The
- * folder is written exactly as given, so a home folder is its whole path, as
- * the collector reports it, never `~`, which would not be read inside quotes.
+ * Text as a literal PowerShell single-quoted string: every character stands for
+ * itself except ASCII `'`, which is doubled to `''`. Compatible with Windows
+ * PowerShell 5.1 and PowerShell 7+.
+ */
+export function powershellQuoted(text: string): string {
+  return `'${text.replaceAll("'", "''")}'`;
+}
+
+/**
+ * `cd '<folder>' && claude --resume <ID>` for POSIX paths, or
+ * `Set-Location -LiteralPath '<folder>'; if ($?) { claude --resume <ID> }` for
+ * Windows drive paths (`C:\...`), or null when no safe command can be built.
  */
 export function resumeCommand(sessionId: string, folder: string | null | undefined): string | null {
-  if (!SESSION_UUID.test(sessionId)) return null;
-  if (typeof folder !== "string" || !folder.startsWith("/")) return null;
-  if (UNSAFE_IN_COMMAND.test(folder)) return null;
-  return `cd ${shellQuoted(folder)} && claude --resume ${sessionId}`;
+  if (!SESSION_UUID.test(sessionId) || typeof folder !== "string") return null;
+  if (folder.startsWith("/")) {
+    if (UNSAFE_IN_COMMAND.test(folder)) return null;
+    return `cd ${shellQuoted(folder)} && claude --resume ${sessionId}`;
+  }
+  if (WINDOWS_DRIVE_PATH.test(folder)) {
+    if (UNSAFE_IN_WINDOWS_COMMAND.test(folder)) return null;
+    return `Set-Location -LiteralPath ${powershellQuoted(folder)}; if ($?) { claude --resume ${sessionId} }`;
+  }
+  return null;
 }
 
 /** Claude Code's own ID for one of its sessions, from the session's id, or null for any other session. */

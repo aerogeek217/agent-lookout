@@ -112,6 +112,32 @@ describe("editorCommandFor", () => {
   test("builds no command for a folder that is refused", () => {
     expect(editorCommandFor(VS_CODE, "/Applications/Calculator.app", HOME)).toBeNull();
     expect(editorCommandFor(VS_CODE, HOME, HOME)).toBeNull();
+    // Never mixes macOS bundles with Windows folders or Windows executables with POSIX folders.
+    expect(
+      editorCommandFor(VS_CODE, "C:\\Users\\example\\code\\demo", "C:\\Users\\example"),
+    ).toBeNull();
+    expect(
+      editorCommandFor(
+        { app: "VS Code", bundle: "C:\\Program Files\\Microsoft VS Code\\Code.exe" },
+        "/Users/example/code/storefront",
+        HOME,
+      ),
+    ).toBeNull();
+  });
+
+  test("builds Windows Code.exe --new-window commands and accepts Windows folders in isFolderPath", () => {
+    const winHome = "C:\\Users\\example";
+    const winFolder = "C:\\Users\\example\\code\\demo";
+    const winExe = "C:\\Program Files\\Microsoft VS Code\\Code.exe";
+    expect(isFolderPath(winFolder, winHome)).toBe(true);
+    expect(isFolderPath(winHome, winHome)).toBe(false);
+    expect(editorCommandFor({ app: "VS Code", bundle: winExe }, winFolder, winHome)).toEqual({
+      program: winExe,
+      args: ["--new-window", winFolder],
+    });
+    expect(
+      editorCommandFor({ app: "VS Code Insiders", bundle: winExe }, winFolder, winHome),
+    ).toBeNull();
   });
 });
 

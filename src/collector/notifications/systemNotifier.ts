@@ -1,6 +1,7 @@
 import type { Notice } from "../../core/notices/waiting.ts";
 import { MAX_NOTICE_TEXT_LENGTH, oneLine } from "../../core/text.ts";
 import { OSASCRIPT, runOsascript, type RunOsascript } from "../processes/osascript.ts";
+import { buildToastXml, runWindowsToast, type RunWindowsToast } from "./windowsNotifier.ts";
 
 export { OSASCRIPT };
 
@@ -103,12 +104,12 @@ export function osascriptArgs(notice: Notice): string[] {
 }
 
 /**
- * Whether the system's own notifications can be shown on this system: on
- * macOS alone. Showing them on Linux, with `notify-send` or the like, is left
- * out for now.
+ * Whether the system's own notifications can be shown on this system: macOS
+ * (`osascript`) and Windows (`ToastNotificationManager`). Showing them on
+ * Linux with `notify-send` or the like is left out for now.
  */
 export function systemNotificationsShownOn(platform: NodeJS.Platform): boolean {
-  return platform === "darwin";
+  return platform === "darwin" || platform === "win32";
 }
 
 /** Runs `osascript` the one way the collector runs it, with a notification's own timeout. */
@@ -118,25 +119,29 @@ const runForNotification: RunOsascript = (args) =>
 export interface SystemNotifierOptions {
   /** Defaults to this machine's. */
   platform?: NodeJS.Platform;
-  /** Defaults to running `/usr/bin/osascript` for real. */
+  /** Defaults to running `/usr/bin/osascript` for real on macOS. */
   run?: RunOsascript;
+  /** Defaults to displaying a Windows Toast notification via PowerShell on Windows. */
+  runWindows?: RunWindowsToast;
 }
 
 /**
- * The system's own notifications: `osascript` on macOS, and nothing anywhere
- * else. When `osascript` is missing, fails or runs out of time, nothing is
- * shown and nothing is reported, so a failure can never reach the poll that
- * asked.
+ * The system's own notifications: `osascript` on macOS, PowerShell Toast
+ * notifications on Windows, and nothing anywhere else. Failures are dropped
+ * silently so a missed notification never disrupts polling.
  */
 export function createSystemNotifier(options: SystemNotifierOptions = {}): SystemNotifier {
   const platform = options.platform ?? process.platform;
   const run = options.run ?? runForNotification;
+  const runWindows = options.runWindows ?? runWindowsToast;
 
   return {
     show(notice) {
       if (!systemNotificationsShownOn(platform)) return;
       try {
-        run(osascriptArgs(notice)).catch(() => {
+        const pending =
+          platform === "win32" ? runWindows(buildToastXml(notice)) : run(osascriptArgs(notice));
+        pending.catch(() => {
           // Not shown. There is nobody to tell.
         });
       } catch {

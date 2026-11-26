@@ -98,7 +98,7 @@ test.each<[PluginInstallStep, string]>([
       `${first} To answer Claude Code's permission prompts from here, run these two commands in a terminal:`,
     ]);
     expect(commandsIn(screen)).toEqual([
-      "claude plugin marketplace add Olanetsoft/agent-lookout",
+      "claude plugin marketplace add aerogeek217/agent-lookout",
       "claude plugin install agent-lookout@agent-lookout",
     ]);
     const callout = noticeIn(screen)?.querySelector<HTMLElement>('[data-slot="callout"]');

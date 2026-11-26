@@ -12,6 +12,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { describe, expect, test } from "vitest";
 
@@ -42,18 +43,23 @@ import {
 } from "@tests/fixtures/antigravity";
 import { standInHub } from "@tests/support/adapters/antigravityAdapter";
 import { NO_SETTINGS_FILE, tempDir } from "@tests/support/node/tempFiles";
+import { openTestDatabase } from "@tests/support/sqlite/database";
 
 // The adapter on real files laid out as Antigravity 2.0 lays out its folder,
 // with the real sqlite3 where there is one, and a stand-in for `ps`, since
 // this machine may have the app itself open.
 
 const sqlite = process.platform === "win32" ? null : await findSqlite();
+const hasSqlite = process.platform === "win32" || sqlite !== null;
 
 const WORKING = conversationId("a1");
 const IDLE = conversationId("b2");
 const FAILED = conversationId("c3");
 const OLD = conversationId("d4");
-const FOLDER = "/Users/example/code/demo-project";
+const FOLDER =
+  process.platform === "win32"
+    ? "C:\\Users\\example\\code\\demo-project"
+    : "/Users/example/code/demo-project";
 
 /** The real file system, with every call written down. */
 function recordingIo() {
@@ -109,6 +115,22 @@ async function put(file: string, content: string, mtimeMs: number) {
  */
 async function putSummaries(home: string) {
   const file = summariesPath(home);
+  if (process.platform === "win32") {
+    await mkdir(path.dirname(file), { recursive: true });
+    const uris = JSON.stringify([pathToFileURL(FOLDER).href]);
+    const db = openTestDatabase(file);
+    try {
+      db.exec(
+        "PRAGMA journal_mode=WAL; CREATE TABLE conversation_summaries (conversation_id TEXT, title TEXT, preview TEXT, workspace_uris TEXT, raw_summary TEXT);",
+      );
+      const stmt = db.prepare("INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?);");
+      stmt.run(IDLE, "Count the files", PRIVATE_WORDS, uris, PRIVATE_WORDS);
+    } finally {
+      db.close();
+    }
+    await utimes(file, (NOW - MINUTE) / 1000, (NOW - MINUTE) / 1000);
+    return;
+  }
   if (sqlite === null) {
     await put(file, "SQLite format 3\u0000", NOW - MINUTE);
     return;
@@ -187,7 +209,7 @@ describe("the Antigravity adapter, on a folder laid out as Antigravity 2.0 lays 
     expect(working).not.toHaveProperty("tokens");
     expect(result.sessions.find((session) => session.id.endsWith(IDLE))).toMatchObject({
       name: "Count the files",
-      cwd: sqlite === null ? null : FOLDER,
+      cwd: hasSqlite ? FOLDER : null,
       tokens: { input: 2_000, cached: 800, output: 64 },
     });
   });
@@ -216,9 +238,7 @@ describe("the Antigravity adapter, on a folder laid out as Antigravity 2.0 lays 
       [WORKING, IDLE, FAILED].map((id) => path.normalize(transcriptPath(home, id))).sort(),
     );
     const summaries = { method: "lstat", path: path.normalize(summariesPath(home)) };
-    // sqlite3 is never run on Windows, so the folders file is not looked at there.
-    if (process.platform === "win32") expect(calls).not.toContainEqual(summaries);
-    else expect(calls).toContainEqual(summaries);
+    expect(calls).toContainEqual(summaries);
     for (const call of calls) {
       expect(call.path).not.toMatch(
         /transcript_full|chunks|messages|steps|agyhub|antigravity_state|installation_id/,
@@ -258,6 +278,29 @@ describe("the Antigravity adapter, on a folder laid out as Antigravity 2.0 lays 
     expect(
       calls.filter((call) => call.method === "openRegular").map((call) => call.path),
     ).not.toContain(path.normalize(transcriptPath(home, linked)));
+  });
+
+  test("reads a waiting step from a chat database with node:sqlite without touching any file on disk", async () => {
+    const home = await makeAppHome();
+    const waitingDb = databasePath(home, IDLE);
+    await mkdir(path.dirname(waitingDb), { recursive: true });
+    const db = openTestDatabase(waitingDb);
+    try {
+      db.exec("CREATE TABLE steps (idx INTEGER PRIMARY KEY, status INTEGER);");
+      db.exec("INSERT INTO steps (idx, status) VALUES (1, 3), (2, 9);");
+    } finally {
+      db.close();
+    }
+    await utimes(waitingDb, (NOW - MINUTE) / 1000, (NOW - MINUTE) / 1000);
+    const before = await snapshotOf(home);
+
+    const result = await adapterFor(home).poll();
+    expect(statuses(result.sessions)).toEqual({
+      [WORKING]: "working",
+      [IDLE]: "needs-you",
+      [FAILED]: "failed",
+    });
+    expect(await snapshotOf(home)).toEqual(before);
   });
 });
 

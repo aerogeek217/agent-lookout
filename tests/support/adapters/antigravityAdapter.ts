@@ -29,6 +29,7 @@ import type {
   AgyProcessReader,
   AgyRemoteAgent,
 } from "@collector/adapters/antigravity/cli/agyProcesses";
+import type { WindowsSqliteOptions } from "@collector/sqlite/windowsSqlite";
 import type { AgySessionProcess } from "@core/mapping/antigravityLiveness";
 import { APP_HOME, HOME, NOW, sqliteJson, type SummaryRow } from "@tests/fixtures/antigravity";
 import type { ReadOnlyIo } from "@collector/files/readOnlyIo";
@@ -113,16 +114,34 @@ export function standInSqlite(initial: SummaryRow[] = []) {
   let found = true;
   const newest = new Map<string, NewestStep>();
   const runs: { binary: string; args: readonly string[] }[] = [];
+  const windowsRuns: WindowsSqliteOptions[] = [];
+
+  function stepAnswer(id: string | undefined): SqliteAnswer {
+    const step = id === undefined ? undefined : newest.get(id);
+    return { ok: true, stdout: step === undefined ? "" : `[${JSON.stringify(step)}]\n` };
+  }
+
   return {
     async run(binary: string, args: readonly string[]): Promise<SqliteAnswer> {
       runs.push({ binary, args });
       if (failing) return { ok: false };
       if (args.at(-1) === NEWEST_STEP_QUERY) {
-        const id = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.db\?/.exec(
+        const id = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.db\?/i.exec(
           String(args.at(-2)),
         )?.[1];
-        const step = id === undefined ? undefined : newest.get(id);
-        return { ok: true, stdout: step === undefined ? "" : `[${JSON.stringify(step)}]\n` };
+        return stepAnswer(id);
+      }
+      return { ok: true, stdout: sqliteJson(rows) };
+    },
+    async runWindows(options: WindowsSqliteOptions): Promise<SqliteAnswer> {
+      windowsRuns.push(options);
+      runs.push({ binary: "node:sqlite", args: [options.file, options.query] });
+      if (failing) return { ok: false };
+      if (options.query === NEWEST_STEP_QUERY) {
+        const id = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.db$/i.exec(
+          options.file,
+        )?.[1];
+        return stepAnswer(id);
       }
       return { ok: true, stdout: sqliteJson(rows) };
     },
@@ -149,6 +168,7 @@ export function standInSqlite(initial: SummaryRow[] = []) {
       found = next;
     },
     runs,
+    windowsRuns,
   };
 }
 
@@ -175,11 +195,13 @@ export function antigravityAppAdapterFor(
       io: files.io,
       platform: options.platform ?? "darwin",
       run: sqlite.run,
+      runWindows: sqlite.runWindows,
       find: sqlite.find,
     }),
     waits: createWaitReader({
       platform: options.platform ?? "darwin",
       run: sqlite.run,
+      runWindows: sqlite.runWindows,
       find: sqlite.find,
     }),
     ...options,

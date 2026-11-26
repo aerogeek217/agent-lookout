@@ -46,8 +46,22 @@ function replaced(): Error {
 }
 
 /** Whether the name holds an ordinary file, and the one that was opened. */
-function sameFile(named: BigIntStats, opened: BigIntStats): boolean {
-  return named.isFile() && named.dev === opened.dev && named.ino === opened.ino;
+export function sameFile(
+  named: Pick<BigIntStats, "isFile" | "dev" | "ino" | "birthtimeNs">,
+  opened: Pick<BigIntStats, "dev" | "ino" | "birthtimeNs">,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  if (!named.isFile() || named.ino !== opened.ino) return false;
+  if (named.dev === opened.dev) return true;
+  // On Windows before libuv 1.50 (Node 22.12–22.13), lstat leaves `dev` at 0n
+  // while fstat fills the volume serial number. Confirm both the 64-bit NTFS
+  // file ID (`ino`, checked above) and `birthtimeNs` match in that case.
+  return (
+    platform === "win32" &&
+    named.dev === 0n &&
+    opened.dev !== 0n &&
+    named.birthtimeNs === opened.birthtimeNs
+  );
 }
 
 /** Whether an error says there is nothing at all by that name. */

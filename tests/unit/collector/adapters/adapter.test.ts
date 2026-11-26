@@ -362,19 +362,28 @@ test("each adapter carries its own declaration, for the poller to pass on", () =
   );
 });
 
-test("on Windows Claude Code reports all it does elsewhere, but Jump in VS Code alone, and no Stop or Answer", () => {
+test("on Windows Claude Code reports partial Jump and Stop, and supports Answer", () => {
   const differs = Object.keys(CLAUDE_CODE_CAPABILITIES).filter(
     (capability) =>
       JSON.stringify(CLAUDE_CODE_CAPABILITIES[capability as keyof SourceCapabilities]) !==
       JSON.stringify(CLAUDE_CODE_WINDOWS_CAPABILITIES[capability as keyof SourceCapabilities]),
   );
-  expect(differs.sort()).toEqual(["answer", "jump", "stop"]);
+  expect(differs.sort()).toEqual(["jump", "stop"]);
   expect(CLAUDE_CODE_WINDOWS_CAPABILITIES.jump.level).toBe("partly");
-  expect(CLAUDE_CODE_WINDOWS_CAPABILITIES.stop.level).toBe("no");
-  expect(CLAUDE_CODE_WINDOWS_CAPABILITIES.answer.level).toBe("no");
+  expect(CLAUDE_CODE_WINDOWS_CAPABILITIES.stop.level).toBe("partly");
+  expect(CLAUDE_CODE_WINDOWS_CAPABILITIES.answer).toEqual(CLAUDE_CODE_CAPABILITIES.answer);
 
-  // Whatever the settings say, on Windows the reason is Windows.
-  const adapter = createClaudeCodeAdapter({
+  const defaultAdapter = createClaudeCodeAdapter({
+    env: {
+      AGENT_LOOKOUT_CLAUDE_FEED: "off",
+    },
+    homeDir: "C:\\Users\\example",
+    platform: "win32",
+  });
+  expect(defaultAdapter.capabilities).toBe(CLAUDE_CODE_WINDOWS_CAPABILITIES);
+
+  // AGENT_LOOKOUT_STOP=off and AGENT_LOOKOUT_ANSWER=off override Windows capabilities as elsewhere.
+  const stopOffAdapter = createClaudeCodeAdapter({
     env: {
       AGENT_LOOKOUT_CLAUDE_FEED: "off",
       AGENT_LOOKOUT_STOP: "off",
@@ -383,7 +392,18 @@ test("on Windows Claude Code reports all it does elsewhere, but Jump in VS Code 
     homeDir: "C:\\Users\\example",
     platform: "win32",
   });
-  expect(adapter.capabilities).toBe(CLAUDE_CODE_WINDOWS_CAPABILITIES);
+  expect(stopOffAdapter.capabilities).toEqual({
+    ...CLAUDE_CODE_WINDOWS_CAPABILITIES,
+    stop: {
+      level: "no",
+      reason: "AGENT_LOOKOUT_STOP is off, so no session is stopped from Agent Lookout.",
+    },
+    answer: {
+      level: "no",
+      reason:
+        "AGENT_LOOKOUT_ANSWER is off, so no permission prompt is answered from Agent Lookout.",
+    },
+  });
 });
 
 /**

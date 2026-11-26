@@ -141,4 +141,23 @@ describe("focusTab", () => {
     });
     expect(osascript.ran).toEqual([]);
   });
+
+  test("delegates Windows terminal tabs (with pid) to runWindows and never touches osascript", async () => {
+    const osascript = fakeOsascript(FOUND);
+    const seenPids: number[] = [];
+    const runWindows = async (pid: number) => {
+      seenPids.push(pid);
+      return { ok: true } as const;
+    };
+    expect(
+      await focusTab({ app: "Windows Terminal", tty: "", pid: 4242 }, osascript.run, runWindows),
+    ).toEqual({ ok: true });
+    expect(seenPids).toEqual([4242]);
+    expect(osascript.ran).toEqual([]);
+    expect(await focusTab({ app: "PowerShell", tty: "", pid: 99 }, osascript.run)).toEqual({
+      ok: false,
+      reason: "failed",
+    });
+    expect(focusTabArgs({ app: "Windows Terminal", tty: "/dev/ttys004" })).toBeNull();
+  });
 });
