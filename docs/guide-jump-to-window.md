@@ -1,6 +1,6 @@
 ---
 title: Jump to a session's window
-description: Press Jump to go from the dashboard to the VS Code window, tmux pane, or Terminal or iTerm2 tab a Claude Code, Qwen Code, Grok Build or Autohand Code session runs in.
+description: Press Jump to go from the dashboard to the VS Code window, tmux pane, Terminal or iTerm2 tab on a Mac, or Windows Terminal, PowerShell or Command Prompt window on Windows a Claude Code, Qwen Code, Grok Build or Autohand Code session runs in.
 ---
 
 The Jump button is in the Needs you panel, in the Sessions list or on a session's card on the board, and in a session's details. Claude Code, Qwen Code, Grok Build and Autohand Code sessions have it. For another agent, such as Codex or Gemini CLI, switch to its session yourself. Jump never sends keys or text to a session.
@@ -14,11 +14,12 @@ The Jump button is in the Needs you panel, in the Sessions list or on a session'
 
 Find where your session runs:
 
-| The session runs in                        | macOS | Linux | Windows |
-| ------------------------------------------ | ----- | ----- | ------- |
-| VS Code, through the Claude Code extension | Yes   | Yes   | Yes     |
-| A tmux pane                                | Yes   | Yes   | No      |
-| A tab of Terminal or iTerm2                | Yes   | No    | No      |
+| The session runs in                            | macOS | Linux | Windows |
+| ---------------------------------------------- | ----- | ----- | ------- |
+| VS Code, through the Claude Code extension     | Yes   | Yes   | Yes     |
+| A tmux pane                                    | Yes   | Yes   | No      |
+| A tab of Terminal or iTerm2                    | Yes   | No    | No      |
+| Windows Terminal, PowerShell or Command Prompt | No    | No    | Yes     |
 
 A Qwen Code, Grok Build or Autohand Code session has the button in a tmux pane and in a tab of Terminal or iTerm2, as a Claude Code session does. A Grok Build session that Grok Build lists no more, as after `/new`, has none. An Autohand Code session has it only while a heartbeat written in the last 15 seconds names its process and that process runs, so not one run with `--no-daemon`. A session in the Claude Code desktop app has no button. Nor does one in another terminal, such as Warp or Ghostty, unless it runs inside tmux there. A session on another machine has none. A session whose process has ended has none either, unless it is in VS Code.
 
@@ -49,6 +50,16 @@ You need Claude Code, Qwen Code, Grok Build or Autohand Code running directly in
 iTerm2 works the same way. Its window, tab and pane are selected, and the row says "Switched to iTerm2". In the [Mac app](GUIDE.md#desktop-app), macOS's question names Agent Lookout, and the row says "whether Agent Lookout may control" instead. Jump does not need the Accessibility permission.
 
 To change the answer later, open System Settings, then Privacy & Security, then Automation. Under the program you start Agent Lookout from, turn Terminal or iTerm2 on or off. macOS gives this permission to that program as a whole, so anything else you run from it can control Terminal too.
+
+## Windows Terminal, PowerShell or Command Prompt
+
+On Windows, Jump works for Claude Code sessions running in Windows Terminal (`WindowsTerminal.exe`), standalone PowerShell (`pwsh.exe` or `powershell.exe`), or Command Prompt (`cmd.exe`) outside VS Code.
+
+1. Open Windows Terminal, PowerShell or Command Prompt and start Claude Code in your project folder.
+2. Start Agent Lookout with `npx agent-lookout` and open `http://127.0.0.1:4777`. Within a few seconds the session has a Jump button. Point at it, or move to it with Tab, to read where it goes: `Windows Terminal`, `PowerShell` or `Command Prompt`.
+3. Press Jump. Agent Lookout restores the host window if it is minimised and brings it to the front via Win32 `ShowWindowAsync` and `SetForegroundWindow`, with no permission prompt and without sending any keys or text. The row says "Switched to Windows Terminal", "Switched to PowerShell" or "Switched to Command Prompt".
+
+Jump focuses the host terminal window as a whole; it cannot select a specific tab inside Windows Terminal. A session inside VS Code's integrated terminal routes through VS Code Jump when started by the extension, and gets no terminal button otherwise.
 
 ## tmux
 
@@ -81,11 +92,11 @@ tmux -u list-panes -a -F '#{pane_pid} #{pane_id} #{window_index} #{pane_index} #
 
 ## VS Code
 
-You need a session started by Claude Code's VS Code extension. A `claude` you run in VS Code's own terminal is a terminal session, and has a button only inside tmux.
+You need a session started by Claude Code's VS Code extension. A `claude` you run in VS Code's own terminal is a terminal session, and has a button only inside tmux on macOS or Linux.
 
-On a Mac, while the session runs, Jump is a button. Point at it, or move to it with Tab, to read where it goes: `VS Code`, or `VS Code Insiders` for a session in VS Code Insiders. Press it, and Agent Lookout runs that editor's own `code` command with `--new-window` and the session's folder. The window that has that folder open comes forward, back from the Dock if it was minimised, and the row says "Switched to VS Code" or "Switched to VS Code Insiders". Jump cannot choose the Claude Code tab in the window, so click it if another tab shows. A session whose folder is a subfolder of the window's, or one in a workspace window, such as one with more than one folder, gets a new window with its folder, and the window you had open keeps its own.
+On macOS and Windows, while the session runs, Jump is a button. Point at it, or move to it with Tab, to read where it goes: `VS Code`, or `VS Code Insiders` for a session in VS Code Insiders. Press it, and Agent Lookout runs that editor's own command (`Contents/Resources/app/bin/code` inside the app bundle on macOS, or `Code.exe` / `Code - Insiders.exe` directly on Windows) with `--new-window` and the session's folder. The window that has that folder open comes forward, restored if it was minimised, and the row says "Switched to VS Code" or "Switched to VS Code Insiders". Jump cannot choose the Claude Code tab in the window, so click it if another tab shows. A session whose folder is a subfolder of the window's, or one in a workspace window, such as one with more than one folder, gets a new window with its folder, and the window you had open keeps its own.
 
-Elsewhere, and on a Mac once the session's process has ended, Jump is a link your browser opens, `vscode://anthropic.claude-code/open?session=<session ID>`. Before you press it, open the session's folder in the VS Code window that has focus. Otherwise VS Code starts a new conversation. On Linux and Windows, it works where VS Code has registered itself to open those links. Agent Lookout's server takes no part, so the row shows no outcome after the press.
+On Linux, and once the session's process has ended, Jump is a link your browser opens, `vscode://anthropic.claude-code/open?session=<session ID>`. Before you press it, open the session's folder in the VS Code window that has focus. Otherwise VS Code starts a new conversation. On Linux and Windows, it works where VS Code has registered itself to open those links. Agent Lookout's server takes no part, so the row shows no outcome after the press.
 
 ## Troubleshooting
 
@@ -121,7 +132,7 @@ Elsewhere, and on a Mac once the session's process has ended, Jump is a link you
 
 ## How it works
 
-Agent Lookout reads Claude Code's session registry, `~/.claude/sessions`. Each file names the app a session was started from, in its `entrypoint`. A session started by the VS Code extension gets its link from that. For a session whose process runs, Agent Lookout follows the process up through its parents. It stops at the process tmux started in a pane or, on macOS, at the Terminal or iTerm2 program. For a session of the VS Code extension on macOS, it follows the process up to the first program inside an app, and keeps the app when it is VS Code or VS Code Insiders. For Qwen Code it reads the list of running sessions Qwen Code keeps in `~/.qwen/sessions`, whose records name each session's process, follows the process the same way, and asks `ps` when that process started, to be sure it is the one that wrote the record. For Grok Build it reads the list of open sessions Grok Build keeps in `~/.grok/active_sessions.json` and does the same. For Autohand Code it reads the heartbeat Autohand Code rewrites every 5 seconds for each running session in `~/.autohand/active-agents`, which names the session's process, and follows that process up through its parents, with no `ps` for its start, only while the heartbeat is no more than 15 seconds old and its process runs. A VS Code session's editor comes before a pane and a tab, and on the page before its link. Otherwise a pane comes before a tab, and on the page a VS Code link comes before both. A press selects the pane by its own ID, runs `osascript` with a fixed script that brings the tab forward, or runs the editor's own `code` command with `--new-window` and the session's folder, once it has checked that the folder is a folder, not a link, and in no app.
+Agent Lookout reads Claude Code's session registry, `~/.claude/sessions`. Each file names the app a session was started from, in its `entrypoint`. A session started by the VS Code extension gets its link from that. For a session whose process runs, Agent Lookout follows the process up through its parents. It stops at the process tmux started in a pane, on macOS at the Terminal or iTerm2 program, or on Windows at `WindowsTerminal.exe`, `pwsh.exe`, `powershell.exe` or `cmd.exe` (via `Win32_Process`). For a session of the VS Code extension on macOS, it follows the process up to the first program inside an app, and keeps the app when it is VS Code or VS Code Insiders; on Windows it follows `Win32_Process` parent links to `Code.exe` or `Code - Insiders.exe`. For Qwen Code it reads the list of running sessions Qwen Code keeps in `~/.qwen/sessions`, whose records name each session's process, follows the process the same way, and asks `ps` when that process started on macOS or Linux, to be sure it is the one that wrote the record. For Grok Build it reads the list of open sessions Grok Build keeps in `~/.grok/active_sessions.json` and does the same. For Autohand Code it reads the heartbeat Autohand Code rewrites every 5 seconds for each running session in `~/.autohand/active-agents`, which names the session's process, and follows that process up through its parents, with no `ps` for its start, only while the heartbeat is no more than 15 seconds old and its process runs. A VS Code session's editor comes before a pane and a tab, and on the page before its link. Otherwise a pane comes before a tab, and on the page a VS Code link comes before both. A press selects the pane by its own ID, runs `osascript` with a fixed script that brings a macOS tab forward, runs PowerShell with Win32 `ShowWindowAsync` and `SetForegroundWindow` for a Windows terminal host process ID, or runs the editor's own `code` command (`Code.exe` / `Code - Insiders.exe` on Windows) with `--new-window` and the session's folder, once it has checked that the folder is a folder, not a link, and in no app.
 
 To turn off the tmux part, set `AGENT_LOOKOUT_TMUX=off`. To turn off the tab part, set `AGENT_LOOKOUT_TERMINAL_JUMP=off`. To turn off the editor part, set `AGENT_LOOKOUT_EDITOR_JUMP=off`, and a VS Code session then has its link. Nothing turns off the VS Code link.
 

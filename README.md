@@ -143,14 +143,14 @@ Kiro CLI support reads the header, the lock and the newest lines of each session
 | Dashboard, `status`, `mcp`, email, webhook, pushes | Yes   | Yes   | Yes     |
 | Jump to VS Code                                    | Yes   | Yes   | Yes     |
 | Jump to a tmux pane                                | Yes   | Yes   | No      |
-| Jump to Terminal or iTerm2                         | Yes   | No    | No      |
-| Stop, and ending sessions left running             | Yes   | Yes   | No      |
-| Allow and Deny, permission rules                   | Yes   | Yes   | No      |
-| Resume                                             | Yes   | Yes   | No      |
-| Notifications with no tab open                     | Yes   | No    | No      |
+| Jump to Terminal, iTerm2 or Windows terminals      | Yes   | No    | Yes     |
+| Stop, and ending sessions left running             | Yes   | Yes   | Partly  |
+| Allow and Deny, permission rules                   | Yes   | Yes   | Yes     |
+| Resume                                             | Yes   | Yes   | Yes     |
+| Notifications with no tab open                     | Yes   | No    | Yes     |
 | Mac app and menu bar                               | Yes   | No    | No      |
 
-Built and used on macOS. Linux and Windows are tested in CI, but nobody uses them day to day yet. [On Linux](docs/GUIDE.md#on-linux) · [On Windows](docs/GUIDE.md#on-windows)
+Built on macOS, with Windows browser-app support verified on Windows for Claude Code, Antigravity desktop and Codex (with Stop on Windows limited to Claude Code background jobs). Linux is tested in CI and not yet used day to day. [On Linux](docs/GUIDE.md#on-linux) · [On Windows](docs/GUIDE.md#on-windows)
 
 ## In the terminal and for your agents
 

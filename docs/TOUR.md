@@ -107,7 +107,7 @@ flowchart LR
   api --> mac["Mac app window"]
   api --> status["agent-lookout status"]
   api --> mcp["agent-lookout mcp"]
-  snap --> channels["Notifications: osascript or the Mac app,<br/>email, webhook, ntfy, Pushover"]
+  snap --> channels["Notifications: osascript (macOS), Toast (Windows),<br/>the Mac app, email, webhook, ntfy, Pushover"]
 ```
 
 The collector is Node code. One adapter per agent tool reads that tool's files, and sometimes runs one of its programs. The poller asks every adapter every two seconds and turns the answers into one snapshot. The snapshot feeds the local API, the notifications and the history. The dashboard is a React page that reads the API. The Mac app runs the same collector and the same page inside one app. `src/core/` holds the rules both halves share, with no Node and no DOM code.
@@ -811,7 +811,7 @@ In short:
 - **Claude Code** reports working, idle, needs you and names. Finished and failed only for background jobs. No Quiet for, because its registry file is not rewritten as a session works. Jump, Stop and Answer only in some places, and fewer on Windows. Tokens only on this computer, from its newest reply, while its details are open.
 - **Codex** reports working and idle, finished from 0.155 on, Quiet for and tokens. Never needs you or failed. No Jump, Stop or Answer.
 - **The Antigravity CLI** reports working and idle, Quiet for and tokens. Needs you only for a tool approval, and not an editor's `agy acp`, finished only where `ps` can be asked, and failed only for agy's own errors. No Jump, Stop or Answer.
-- **Antigravity** reports working and idle, Quiet for and tokens. Finished only on macOS, once `ps` shows the app is closed, and failed only for its own errors. Needs you only while the chat's database says the app asks to approve a step, and not on Windows. No Jump, Stop or Answer.
+- **Antigravity** reports working and idle, Quiet for and tokens. Finished on macOS (via `ps`) and Windows (via `Win32_Process`), once the app is closed, and failed only for its own errors. Needs you only while the chat's database says the app asks to approve a step (via `sqlite3` on macOS/Linux, or ephemeral `node:sqlite` snapshots on Windows). No Jump, Stop or Answer.
 - **Mistral Vibe** reports working and idle, names, Quiet for and tokens. Needs you while Vibe waits for your approval or an answer, but not while only a subagent does. Finished once no Vibe program holds the session, or one took it in the last 30 seconds and wrote nothing, and failed only for errors Vibe records. Tokens are its newest reply's. No Jump, Stop or Answer.
 - **Gemini CLI** reports Quiet for and tokens, and working and idle in part, since before 0.69.0 a reply with text whose tool waits or runs shows as idle, and since then one quiet for 30 minutes shows as unknown. Names only once Gemini CLI saves a title. Failed only for a failed request's error that Gemini CLI records. Never needs you or finished. No Jump, Stop or Answer.
 - **OpenCode** reports working and idle, finished once `ps` shows no OpenCode program, which OpenCode 2's background service can keep from happening for days, and failed for the errors OpenCode records and for a turn of OpenCode 2's that failed, on macOS and Linux. Names are its titles. Tokens are the newest reply's, for 1.x alone. Needs you only while OpenCode 1.x asks a question or for a plan's approval. No Quiet for, Jump, Stop or Answer.
@@ -1360,7 +1360,7 @@ The pictures on the page, and in the README and the guide, come from the tour to
 Agent Lookout can tell you that a session needs you, or that it finished, failed or ended, in seven ways:
 
 - the dashboard page's notification
-- the collector's own notification on a Mac
+- the collector's own notification on macOS and Windows
 - the Mac app's notification, with its Dock badge and menu bar
 - email
 - a webhook post
@@ -1375,7 +1375,7 @@ flowchart LR
   snap --> rule["sessionChanges + needsYou<br/>src/core/notices, src/core/waits"]
   rule --> page["Dashboard page<br/>waitNotifier.ts"]
   rule --> own["Collector's own<br/>serverNotifications.ts + heldWait.ts"]
-  own --> osa["osascript on macOS"]
+  own --> osa["osascript on macOS / Toast on Windows"]
   own --> mac["Mac app notifier<br/>desktopNotifier.ts"]
   page -.->|"X-Agent-Lookout-Notifications header"| own
   rule --> out["outboundChannel.ts<br/>delay, 20 an hour, reminders, quiet hours"]
@@ -1427,13 +1427,13 @@ There are four events: `needs-you`, `finished`, `failed` and `ended`. Needs you 
 
 ### The collector's own notifications
 
-**What it does.** A page can only notify while it is open. The collector polls whether or not a page is open, so it shows the notification itself when no page will. On macOS it runs `/usr/bin/osascript`. On Linux and Windows it shows nothing. In the Mac app, the app's own notifier takes the place of osascript, and shows every notification, since the page in its window shows none.
+**What it does.** A page can only notify while it is open. The collector polls whether or not a page is open, so it shows the notification itself when no page will. On macOS it runs `/usr/bin/osascript`; on Windows it runs PowerShell `ToastNotificationManager` (`windowsNotifier.ts`). On Linux it shows nothing. In the Mac app, the app's own notifier takes the place of osascript, and shows every notification, since the page in its window shows none.
 
 **Where the code is.** In `src/collector/notifications/`:
 
 - `serverNotifications.ts` runs the same rules as the page, for the events the page chose.
 - `heldWait.ts` holds the hand-over timing.
-- `systemNotifier.ts` runs osascript through `runOsascript` in `src/collector/processes/osascript.ts`.
+- `systemNotifier.ts` runs osascript through `runOsascript` in `src/collector/processes/osascript.ts` on macOS, or `runWindowsToast` in `windowsNotifier.ts` on Windows.
 
 This was asked for in #28 (abc93e6, 5 October).
 
@@ -1606,17 +1606,17 @@ Agent Lookout started as a watcher. The README in the first commit said it "only
 
 This part covers what Agent Lookout does when you ask it to act: Jump, Stop and the clean-up of sessions left running, Resume, Allow and Deny, and the permission rules. It also covers the checks every such request has to pass. The time rules, which change only what is sent and what counts as stale, are under [Time rules](#time-rules-reminders-quiet-hours-and-the-idle-time).
 
-| What you do                                 | Route                                             | Main code                                                            | Asked for in            | First release    |
-| ------------------------------------------- | ------------------------------------------------- | -------------------------------------------------------------------- | ----------------------- | ---------------- |
-| Jump to a session in VS Code by its link    | none, it is a link                                | `src/core/mapping/claudeCodeMapping.ts`                              | First commit            | 0.2.0            |
-| Jump to a session's VS Code window on a Mac | `POST /api/jump`                                  | `src/collector/jumpRoute.ts`, `src/collector/editor/`                | #332                    | 0.2.21           |
-| Jump to a tmux pane                         | `POST /api/jump`                                  | `src/collector/jumpRoute.ts`, `src/collector/tmux/`                  | #7                      | 0.2.0            |
-| Jump to a Terminal or iTerm2 tab            | `POST /api/jump`                                  | `src/collector/terminal/`                                            | #7                      | 0.2.0            |
-| Stop one session                            | `POST /api/sessions/stop`                         | `src/collector/actions/`                                             | #5                      | 0.2.4            |
-| End the sessions left running               | `POST /api/sessions/clean-up`                     | `src/collector/actions/cleanUpRoute.ts`                              | #6                      | 0.2.4            |
-| Resume an ended session                     | none, it copies text                              | `src/core/mapping/claudeCodeResume.ts`                               | #8                      | 0.2.5            |
-| Allow or Deny a permission prompt           | `POST /api/permission/answer`, plus a Unix socket | `src/collector/answers/`, `plugins/agent-lookout/`                   | #9, and #81 for the app | 0.2.5, app 0.2.8 |
-| Permission rules                            | `POST /api/settings/permission-rules`             | `src/core/permission-rules/`, `src/collector/answers/ruleAnswers.ts` | #11                     | 0.2.6            |
+| What you do                                          | Route                                             | Main code                                                            | Asked for in            | First release    |
+| ---------------------------------------------------- | ------------------------------------------------- | -------------------------------------------------------------------- | ----------------------- | ---------------- |
+| Jump to a session in VS Code by its link             | none, it is a link                                | `src/core/mapping/claudeCodeMapping.ts`                              | First commit            | 0.2.0            |
+| Jump to a session's VS Code window (macOS & Windows) | `POST /api/jump`                                  | `src/collector/jumpRoute.ts`, `src/collector/editor/`                | #332                    | 0.2.21           |
+| Jump to a tmux pane                                  | `POST /api/jump`                                  | `src/collector/jumpRoute.ts`, `src/collector/tmux/`                  | #7                      | 0.2.0            |
+| Jump to Terminal, iTerm2 or Windows terminal         | `POST /api/jump`                                  | `src/collector/terminal/`                                            | #7                      | 0.2.0            |
+| Stop one session                                     | `POST /api/sessions/stop`                         | `src/collector/actions/`                                             | #5                      | 0.2.4            |
+| End the sessions left running                        | `POST /api/sessions/clean-up`                     | `src/collector/actions/cleanUpRoute.ts`                              | #6                      | 0.2.4            |
+| Resume an ended session                              | none, it copies text                              | `src/core/mapping/claudeCodeResume.ts`                               | #8                      | 0.2.5            |
+| Allow or Deny a permission prompt                    | `POST /api/permission/answer`, plus a Unix socket | `src/collector/answers/`, `plugins/agent-lookout/`                   | #9, and #81 for the app | 0.2.5, app 0.2.8 |
+| Permission rules                                     | `POST /api/settings/permission-rules`             | `src/core/permission-rules/`, `src/collector/answers/ruleAnswers.ts` | #11                     | 0.2.6            |
 
 On the dashboard, the buttons live in `src/dashboard/components/jump/`, `stop/`, `resume/`, `answer/` and `settings/`. The hooks behind them are `useJump`, `useStop`, `useResume` and `useAnswer` in `src/dashboard/hooks/actions/`, plus `useTimeRules` and `usePermissionRules` in `src/dashboard/hooks/settings/`. [The routes that act](ARCHITECTURE.md#the-routes-that-act) and [API.md](API.md) have every detail of each route.
 
@@ -1659,11 +1659,11 @@ Thirteen files call `actionRefusalFor`:
 - **The Mac app opens no port,** so there only its own window can call these routes. It does share the settings file with any other copy that runs, as PRIVACY.md explains.
 - **Some things never act.** `agent-lookout mcp` only reads. Sessions read from another machine have no Jump, Stop or Answer.
 - **Each action has an off switch:** `AGENT_LOOKOUT_TMUX=off`, `AGENT_LOOKOUT_TERMINAL_JUMP=off`, `AGENT_LOOKOUT_EDITOR_JUMP=off`, `AGENT_LOOKOUT_STOP=off` and `AGENT_LOOKOUT_ANSWER=off`.
-- **On Windows (#22)** these are all off: Stop, clean-up, Allow and Deny, rules, Resume, and the tmux and Terminal jumps. The Sources view says why. A VS Code session there has its link, since the editor's window is brought forward on a Mac alone.
+- **On Windows (#22)** tmux Jump and interactive terminal/editor Stop (`SIGTERM`) are off. Instead, Jump brings forward VS Code (`Code.exe --new-window`) or Windows Terminal / PowerShell / Command Prompt host windows (via `SetForegroundWindow`), Stop covers Claude Code background jobs (`claude stop`), Resume copies PowerShell `Set-Location -LiteralPath` commands, and Allow/Deny + permission rules run through the plugin's PowerShell hook (`ask-agent-lookout.ps1`) over a per-user Windows named pipe (`\\.\pipe\agent-lookout-<hash>`).
 
 ### Jump
 
-**In VS Code, Jump is a link** off a Mac, and once a session's process has ended. `claudeCodeOpenLink` in `src/core/mapping/claudeCodeMapping.ts` builds `vscode://anthropic.claude-code/open?session=<id>` for a session whose registry `entrypoint` is `claude-vscode`. The browser opens the link, and Agent Lookout's server takes no part. Session data comes from other tools, so the link is used only when it matches `CLAUDE_CODE_OPEN_LINK` exactly: on the dashboard through `jumpWay` in `src/dashboard/lib/sessions/status.ts`, and in the Mac app through `src/desktop/navigation/links.ts`. The link has existed since the first commit. #7 was filed because a session in a terminal had no such link.
+**In VS Code, Jump is a link** on Linux, and once a session's process has ended. `claudeCodeOpenLink` in `src/core/mapping/claudeCodeMapping.ts` builds `vscode://anthropic.claude-code/open?session=<id>` for a session whose registry `entrypoint` is `claude-vscode`. The browser opens the link, and Agent Lookout's server takes no part. Session data comes from other tools, so the link is used only when it matches `CLAUDE_CODE_OPEN_LINK` exactly: on the dashboard through `jumpWay` in `src/dashboard/lib/sessions/status.ts`, and in the Mac app through `src/desktop/navigation/links.ts`. The link has existed since the first commit. #7 was filed because a session in a terminal had no such link.
 
 **In tmux, Jump selects the pane (51f2e05).**
 
@@ -1683,10 +1683,10 @@ Thirteen files call `actionRefusalFor`:
 - The first time, macOS asks whether the program running Agent Lookout may control that app. macOS's error -1743 becomes a 403 `not-allowed`, which the dashboard explains with `automationAskLine` and `AUTOMATION_REFUSED_LINE` in `src/dashboard/lib/api/jump.ts`.
 - osascript gets up to a minute, because macOS holds the first run until the person answers its question.
 
-**In VS Code on a Mac, Jump brings the editor's window forward (#332).** The link opens in whichever VS Code window has focus, and the extension starts a new conversation when that window has another folder open.
+**In VS Code on macOS and Windows, Jump brings the editor's window forward (#332).** The link opens in whichever VS Code window has focus, and the extension starts a new conversation when that window has another folder open.
 
-- `editorOfProcess` in `src/collector/editor/editorWindows.ts` walks up from the session's process to the first program inside an app, takes its outermost `.app`, and keeps it only when it is one of `EDITOR_BUNDLES`: VS Code or VS Code Insiders. The tab finder's one `ps` serves both.
-- `openFolder` in `openFolder.ts` checks the session's folder by its text, then with `lstat` and `realpath`, within half a second, and runs the editor's own `Contents/Resources/app/bin/code` with `--new-window` and the folder, through `runEditor` in `program.ts`: no shell of the collector's, stdin closed, 3 seconds, and no `VSCODE_*`, `ELECTRON_*` or `NODE_OPTIONS` in its environment.
+- `editorOfProcess` in `src/collector/editor/editorWindows.ts` walks up from the session's process to the first program inside an app, takes its outermost `.app`, and keeps it only when it is one of `EDITOR_BUNDLES`: VS Code or VS Code Insiders; on Windows, `windowsEditorOfProcess` in `src/collector/editor/windows/windowsEditor.ts` walks `Win32_Process` parent links to `Code.exe` or `Code - Insiders.exe`. The tab finder's process lookup serves both.
+- `openFolder` in `openFolder.ts` checks the session's folder by its text, then with `lstat` and `realpath`, within half a second, and runs the editor's own `Contents/Resources/app/bin/code` (or `Code.exe` / `Code - Insiders.exe` on Windows) with `--new-window` and the folder, through `runEditor` in `program.ts`: no shell of the collector's, stdin closed, 3 seconds, and no `VSCODE_*`, `ELECTRON_*` or `NODE_OPTIONS` in its environment.
 - With `--new-window`, VS Code focuses a window that has exactly that folder open, restoring it from the Dock, and otherwise opens a new window, so a subfolder or a multi-folder workspace gets one. Its setting `window.openFoldersInNewWindow` cannot make it reuse another window, as it can for a folder handed over by `open -a`.
 - It cannot select the Claude Code tab in the window.
 
@@ -1832,8 +1832,8 @@ sequenceDiagram
 
 ### Things you would not guess about acting
 
-- **The VS Code link may not find the session.** Off a Mac, and once a session's process has ended, Jump is the `vscode://` link, which works only when the session's folder is open in the VS Code window that has focus. Otherwise VS Code starts a new conversation.
-- **The VS Code window Jump cannot choose a tab.** On a Mac it brings forward the window that has exactly the session's folder open, and cannot select the Claude Code tab there. A session in a subfolder of the window's folder, or in a workspace with more than one folder, gets a new window.
+- **The VS Code link may not find the session.** On Linux, and once a session's process has ended, Jump is the `vscode://` link, which works only when the session's folder is open in the VS Code window that has focus. Otherwise VS Code starts a new conversation.
+- **The VS Code window Jump cannot choose a tab.** On macOS and Windows it brings forward the window that has exactly the session's folder open, and cannot select the Claude Code tab there. A session in a subfolder of the window's folder, or in a workspace with more than one folder, gets a new window.
 - **Stop ends the session, it does not pause it.** Whatever the session was doing stops part-way.
 - **Agent Lookout refuses to stop a session that started it.** If you run Agent Lookout from inside a Claude Code session and press Stop on that session, it is refused as not allowed. That is deliberate.
 - **A Deny from the dashboard does not end the turn.** Claude carries on without the tool. A No in the terminal stops the turn.

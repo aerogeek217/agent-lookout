@@ -8,7 +8,7 @@ description: Start Agent Lookout with npx, see your sessions, and jump to a Clau
 You need these, and about five minutes:
 
 - Node.js 22.12 or later. Check with `node --version`.
-- Claude Code, run in a Terminal or iTerm2 tab on a Mac, inside tmux on macOS or Linux, or in its VS Code extension. Agent Lookout supports it most fully, so these steps use it.
+- Claude Code, run in a Terminal or iTerm2 tab on a Mac, inside tmux on macOS or Linux, in Windows Terminal, PowerShell or Command Prompt on Windows, or in its VS Code extension. Agent Lookout supports it most fully, so these steps use it.
 
 Not using Claude Code? Do step 1, then read [Using another agent](#using-another-agent) instead of steps 2 to 4.
 
@@ -56,7 +56,7 @@ Not using Claude Code? Do step 1, then read [Using another agent](#using-another
      <img alt="The Needs you panel. checkout-flow, a Claude Code session in Terminal, has waited 4 minutes 12 seconds for permission to run npm test, with Deny, Allow and Jump." src="../site/assets/features/needs-you-night-1000.webp">
    </picture>
 
-4. **Jump to it.** Press Jump, beside the timer. Agent Lookout brings the session's Terminal or iTerm2 tab to the front, selects its tmux pane, or on a Mac brings its VS Code window forward. The row then says "Switched to Terminal", "Switched to iTerm2", "Switched to VS Code" or "Selected in tmux". Off a Mac, VS Code opens the session from a link, and the row says nothing.
+4. **Jump to it.** Press Jump, beside the timer. Agent Lookout brings the session's Terminal or iTerm2 tab to the front on a Mac, brings its Windows Terminal, PowerShell or Command Prompt window forward on Windows, selects its tmux pane on macOS or Linux, or on macOS and Windows brings its VS Code window forward. The row then says "Switched to Terminal", "Switched to iTerm2", "Switched to Windows Terminal", "Switched to PowerShell", "Switched to Command Prompt", "Switched to VS Code" or "Selected in tmux". On Linux, and once the session has ended, VS Code opens the session from a link, and the row says nothing.
 
    The first jump to a Terminal or iTerm2 tab makes macOS ask whether the app you started Agent Lookout from may control it. Choose Allow.
 

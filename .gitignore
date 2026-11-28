@@ -21,6 +21,7 @@ CLAUDE.md
 .reference/
 CLAUDE.local.md
 *.local.md
+start-agent-lookout.bat
 
 # Everything the browser tests write: failure screenshots and attachments.
 tests/.artifacts/
